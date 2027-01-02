@@ -838,6 +838,11 @@ def _add_baremetal_planning_parsers(bm_sub):
     dr = bm_sub.add_parser("dr-simulate", help="Simulate a server, datacenter, or EU hoster outage & compute quorum/RTO runbook")
     dr.add_argument("--scenario", default="provider", choices=("server", "datacenter", "provider"))
     dr.add_argument("--target", default="")
+    bf = bm_sub.add_parser("budget-forecast", help="Project 6-60m EU bare-metal fleet spend, VAT, growth nodes & hyperscaler savings")
+    bf.add_argument("--months", type=int, default=24)
+    bf.add_argument("--growth-per-quarter", type=int, default=1)
+    bf.add_argument("--vat-pct", type=float, default=20.0)
+    bf.add_argument("--avg-node-eur", type=float, default=89.0)
 
 
 def build_parser():
@@ -1592,6 +1597,12 @@ def _remote_baremetal_advisor_routes(args):
             "scenario": getattr(args, "scenario", "provider"),
             "target": getattr(args, "target", ""),
         }, None),
+        "budget-forecast": ("GET", "/v1/baremetal/budget-forecast", None, {
+            "months": getattr(args, "months", 24),
+            "growth_per_quarter": getattr(args, "growth_per_quarter", 1),
+            "vat_pct": getattr(args, "vat_pct", 20.0),
+            "avg_node_eur": getattr(args, "avg_node_eur", 89.0),
+        }),
     }
 
 
@@ -1903,6 +1914,13 @@ def _local_baremetal_advisor_handlers(plane, args):
             plane,
             scenario=getattr(args, "scenario", "provider"),
             target=getattr(args, "target", ""),
+        ),
+        "budget-forecast": lambda: eu_baremetal.build_budget_forecast(
+            plane,
+            months=getattr(args, "months", 24),
+            growth_nodes_per_quarter=getattr(args, "growth_per_quarter", 1),
+            vat_pct=getattr(args, "vat_pct", 20.0),
+            avg_growth_node_eur=getattr(args, "avg_node_eur", 89.0),
         ),
     }
 

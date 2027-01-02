@@ -624,12 +624,26 @@ function _bmOpenDrSimulateModal() {
   run();
 }
 
+function _bmOpenBudgetForecastModal() {
+  const [mSel, gIn, vIn, outSlot] = [el("select", { class: "input", style: "max-width:130px" }, _bmOptionList([["12", "12 Months"], ["24", "24 Months"], ["36", "36 Months"]])), el("input", { class: "input", type: "number", value: "1", min: "0", max: "10", style: "max-width:85px" }), el("input", { class: "input", type: "number", value: "20", min: "0", max: "27", style: "max-width:85px" }), divText("Projecting EU bare-metal multi-year budget & capacity trajectory…")];
+  mSel.value = "24";
+  const load = async () => {
+    const r = await apiRequest("GET", `/baremetal/budget-forecast?months=${encodeURIComponent(mSel.value)}&growth_per_quarter=${encodeURIComponent(gIn.value || "1")}&vat_pct=${encodeURIComponent(vIn.value || "20")}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Total Net EUR", `${r.totalNetEur || 0} €`, `Gross (${r.vatPct}% VAT): ${r.totalGrossWithVatEur || 0} €`), kpiCard("Fleet Growth", `${r.startingNodes} → ${r.endingNodes} nodes`, `${r.startingMonthlyNetEur} → ${r.endingMonthlyNetEur} €/mo`), kpiCard("Hyperscaler Savings", `${r.totalNetSavingsEur || 0} €`, `${r.savingsPct || 0}% below cloud equiv`)));
+    const qRows = (r.schedule || []).filter((p) => p.month === 1 || p.month % 3 === 0 || p.month === r.horizonMonths).map((p) => [cellStrong(`M${p.month}`), `${p.nodes} (+${p.addedNodes})`, `${p.netMonthlyEur} €`, `${p.grossWithVatEur} €`, `${p.hyperscalerEquivNetEur} €`, cellPill(`+${p.monthlySavingsNetEur} €`, "ok")]);
+    outSlot.appendChild(buildTable(["Month", "Nodes", "Net/mo", "Gross w/ VAT", "Cloud Equiv", "Monthly Saved"], qRows));
+  };
+  openModal("EU Bare-Metal Fleet Capacity Forecast & Budget Projection", divBox(_bmRow([mSel, el("label", { class: "card-sub", text: "+Nodes/Q:" }), gIn, el("label", { class: "card-sub", text: "VAT %:" }), vIn, btnSm("Forecast", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));

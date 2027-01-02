@@ -332,6 +332,11 @@ _TOOL_SPECS = [
         "description": "Read-only EU bare-metal DR failover drill simulator computing quorum survival, surviving capacity & RTO runbook.",
         "inputSchema": {"type": "object", "properties": {"scenario": {"type": "string"}, "target": {"type": "string"}}},
     },
+    {
+        "name": "swirl_baremetal_budget_forecast",
+        "description": "Read-only 6-60m EU bare-metal fleet capacity & EUR budget projection with VAT, growth nodes & hyperscaler savings.",
+        "inputSchema": {"type": "object", "properties": {"months": {"type": "integer"}, "growth_per_quarter": {"type": "integer"}, "vat_pct": {"type": "number"}, "avg_node_eur": {"type": "number"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1666,6 +1671,13 @@ class McpServer:
             self.plane,
             scenario=str(a.get("scenario") or "provider"),
             target=str(a.get("target") or ""),
+        ),
+        "swirl_baremetal_budget_forecast": lambda self, a: eu_baremetal.build_budget_forecast(
+            self.plane,
+            months=int(a.get("months") or 24),
+            growth_nodes_per_quarter=int(a["growth_per_quarter"]) if a.get("growth_per_quarter") is not None else 1,
+            vat_pct=float(a["vat_pct"]) if a.get("vat_pct") is not None else 20.0,
+            avg_growth_node_eur=float(a.get("avg_node_eur") or 89.0),
         ),
     }
 
