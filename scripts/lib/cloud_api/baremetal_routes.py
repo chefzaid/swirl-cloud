@@ -288,6 +288,7 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
             storage_multiplier=_qs_opt_float(qs, "storage_multiplier") or 1.5,
             require_worm=not _qs_bool(qs, "allow_non_worm"),
         ),
+        "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(ctx.plane),
     }
     fn = dispatch.get(sub)
     return bool(handler._send(200, fn())) if fn is not None else False
@@ -359,19 +360,46 @@ def _handle_auction_route(ctx: RouteContext, handler, method: str, parsed, parts
     return False
 
 
+def _handle_incidents_route(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
+    if len(parts) != 3:
+        return False
+    if method == "GET":
+        prov = (parse_qs(parsed.query).get("provider", [""])[0] or "").strip() or None
+        return bool(handler._send(200, eu_baremetal.list_provider_incidents(ctx.plane, provider=prov)))
+    if method == "POST":
+        actor, role = _require_bm_admin(principal, allow_operator=True)
+        body = handler._read_json()
+        res = eu_baremetal.record_provider_incident(
+            ctx.plane,
+            provider=str(body.get("provider") or ""),
+            downtime_minutes=_strict_int(body, "downtime_minutes", 0),
+            summary=str(body.get("summary") or ""),
+            datacenter=str(body.get("datacenter") or ""),
+            server_id=str(body.get("server_id") or ""),
+            category=str(body.get("category") or "network"),
+            ticket_ref=str(body.get("ticket_ref") or ""),
+            occurred_at=str(body.get("occurred_at") or ""),
+            actor=actor, role=role,
+        )
+        return bool(handler._send(201, res))
+    return False
+
+
 def dispatch_baremetal_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     """Dispatch /v1/baremetal/* routes."""
     if len(parts) < 3 or parts[1] != "baremetal":
         return False
     sub = parts[2]
-    if sub == "providers":
-        return _handle_providers_route(ctx, handler, method, parts, principal)
-    if sub == "blueprints":
-        return _handle_blueprints_route(ctx, handler, method, parts, principal)
-    if sub == "auction":
-        return _handle_auction_route(ctx, handler, method, parsed, parts, principal)
+    routes = {
+        "providers": lambda: _handle_providers_route(ctx, handler, method, parts, principal),
+        "blueprints": lambda: _handle_blueprints_route(ctx, handler, method, parts, principal),
+        "auction": lambda: _handle_auction_route(ctx, handler, method, parsed, parts, principal),
+        "incidents": lambda: _handle_incidents_route(ctx, handler, method, parsed, parts, principal),
+        "servers": lambda: _handle_servers_route(ctx, handler, method, parsed, parts, principal),
+    }
+    fn = routes.get(sub)
+    if fn is not None:
+        return fn()
     if sub == "offerings" and len(parts) == 3 and method == "GET":
         return _handle_offerings_get(handler, parsed)
-    if sub == "servers":
-        return _handle_servers_route(ctx, handler, method, parsed, parts, principal)
     return _handle_fleet_read_routes(ctx, handler, method, parsed, parts) or _handle_recommend_and_topology(ctx, handler, method, parts, principal)

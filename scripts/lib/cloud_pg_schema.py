@@ -135,6 +135,7 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "baremetal_servers",
     "baremetal_wipe_certificates",
     "baremetal_auction_watchlists",
+    "baremetal_incidents",
 )
 
 TIMESTAMP_COL_RE = re.compile(

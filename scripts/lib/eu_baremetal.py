@@ -105,6 +105,20 @@ CREATE TABLE IF NOT EXISTS baremetal_auction_watchlists (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS baremetal_incidents (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    datacenter TEXT NOT NULL DEFAULT '',
+    server_id TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'network',
+    downtime_minutes INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    ticket_ref TEXT NOT NULL DEFAULT '',
+    occurred_at TEXT NOT NULL,
+    recorded_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -2084,4 +2098,132 @@ def plan_offsite_backup_targets(
         "totalEstimatedMonthlyEur": round(tot_monthly_eur, 2),
         "placements": placements,
         "planSha256": sha256_canonical_json({"ret": ret_days, "tb": round(tot_backup_tb, 2), "targets": [p["targetId"] for p in placements]}),
+    }
+
+
+_PROVIDER_SLA_TIERS: dict[str, dict[str, Any]] = {
+    "ovhcloud": {"slaPct": 99.95, "maxDowntimeMinMonth": 21.6, "creditBands": ((99.95, 5), (99.0, 25), (95.0, 100))},
+    "scaleway": {"slaPct": 99.95, "maxDowntimeMinMonth": 21.6, "creditBands": ((99.95, 5), (99.0, 25), (95.0, 100))},
+    "hetzner": {"slaPct": 99.90, "maxDowntimeMinMonth": 43.2, "creditBands": ((99.90, 5), (99.0, 20), (95.0, 50))},
+    "leaseweb": {"slaPct": 99.99, "maxDowntimeMinMonth": 4.3, "creditBands": ((99.99, 10), (99.5, 25), (98.0, 100))},
+    "ikoula": {"slaPct": 99.95, "maxDowntimeMinMonth": 21.6, "creditBands": ((99.95, 5), (99.0, 25), (95.0, 100))},
+    "ionos": {"slaPct": 99.99, "maxDowntimeMinMonth": 4.3, "creditBands": ((99.99, 10), (99.5, 25), (98.0, 100))},
+    "contabo": {"slaPct": 99.90, "maxDowntimeMinMonth": 43.2, "creditBands": ((99.90, 5), (99.0, 15), (95.0, 50))},
+    "redfish-byo": {"slaPct": 99.90, "maxDowntimeMinMonth": 43.2, "creditBands": ((99.90, 5), (99.0, 15), (95.0, 50))},
+}
+_INCIDENT_CATEGORIES = frozenset({"network", "power", "hardware", "bmc", "cooling", "maintenance-overrun"})
+
+
+def _row_to_incident(row) -> dict[str, Any]:
+    return {
+        "id": row["id"], "provider": row["provider"], "datacenter": row["datacenter"],
+        "serverId": row["server_id"], "category": row["category"],
+        "downtimeMinutes": int(row["downtime_minutes"]), "summary": row["summary"],
+        "ticketRef": row["ticket_ref"], "occurredAt": row["occurred_at"],
+        "recordedBy": row["recorded_by"], "createdAt": row["created_at"],
+    }
+
+
+def list_provider_incidents(plane: cp.CloudControlPlane, *, provider: str | None = None) -> dict[str, Any]:
+    """List recorded EU dedicated-server provider outage incidents."""
+    ensure_baremetal_schema(plane)
+    prov = (provider or "").strip().lower()
+    if prov:
+        rows = plane.conn.execute("SELECT * FROM baremetal_incidents WHERE provider=? ORDER BY occurred_at DESC, id DESC", (prov,)).fetchall()
+    else:
+        rows = plane.conn.execute("SELECT * FROM baremetal_incidents ORDER BY occurred_at DESC, id DESC").fetchall()
+    items = [_row_to_incident(r) for r in rows]
+    return {"count": len(items), "totalDowntimeMinutes": sum(i["downtimeMinutes"] for i in items), "items": items}
+
+
+def record_provider_incident(
+    plane: cp.CloudControlPlane,
+    *,
+    provider: str,
+    downtime_minutes: int,
+    summary: str,
+    datacenter: str = "",
+    server_id: str = "",
+    category: str = "network",
+    ticket_ref: str = "",
+    occurred_at: str = "",
+    actor: str = "admin",
+    role: str = "admin",
+    catalog_path=None,
+    now=None,
+) -> dict[str, Any]:
+    """Record an audited EU hoster outage incident for contractual SLA credit tracking."""
+    ensure_baremetal_schema(plane)
+    prov, _ = _lookup_provider(provider, catalog_path)
+    mins = int(downtime_minutes)
+    if isinstance(downtime_minutes, bool) or mins < 1 or mins > 43200:
+        raise BareMetalError("downtime_minutes must be an integer between 1 and 43200")
+    cat = (category or "network").strip().lower()
+    if cat not in _INCIDENT_CATEGORIES:
+        raise BareMetalError(f"Invalid incident category {cat!r}; allowed: {sorted(_INCIDENT_CATEGORIES)}")
+    clean_sum = str(summary or "").strip()[:240]
+    if len(clean_sum) < 4:
+        raise BareMetalError("Incident summary must be at least 4 characters")
+    ts = cp.iso(now)
+    occ = str(occurred_at or "").strip() or ts
+    iid = cp.new_id("bminc")
+    with plane.conn:
+        plane.conn.execute(
+            """INSERT INTO baremetal_incidents
+               (id, provider, datacenter, server_id, category, downtime_minutes, summary, ticket_ref, occurred_at, recorded_by, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (iid, prov, str(datacenter or "").strip(), str(server_id or "").strip(), cat, mins, clean_sum, str(ticket_ref or "").strip()[:64], occ, actor, ts),
+        )
+        plane._record_audit(
+            actor, role, "baremetal.incident.record", "platform", "baremetal", iid,
+            None, {"provider": prov, "downtime_minutes": mins, "category": cat},
+            "allowed", f"Recorded {mins}m {prov} {cat} incident", now,
+        )
+    row = plane.conn.execute("SELECT * FROM baremetal_incidents WHERE id=?", (iid,)).fetchone()
+    return {"incident": _row_to_incident(row)}
+
+
+def _calc_sla_credit_pct(uptime_pct: float, bands: tuple[tuple[float, int], ...]) -> int:
+    credit = 0
+    for threshold, pct in bands:
+        if uptime_pct < threshold:
+            credit = pct
+    return credit
+
+
+def audit_provider_sla_credits(plane: cp.CloudControlPlane, *, catalog_path=None) -> dict[str, Any]:
+    """Compute per-provider EU bare-metal monthly uptime %, SLA breaches & claimable EUR credits."""
+    ensure_baremetal_schema(plane)
+    provs = list_provider_accounts(plane, catalog_path=catalog_path)["items"]
+    incidents = list_provider_incidents(plane)["items"]
+    by_prov: dict[str, list[dict[str, Any]]] = {}
+    for inc in incidents:
+        by_prov.setdefault(inc["provider"], []).append(inc)
+    rows = []
+    tot_credit = 0.0
+    breach_count = 0
+    for p in provs:
+        pid = p["provider"]
+        tier = _PROVIDER_SLA_TIERS.get(pid, _PROVIDER_SLA_TIERS["redfish-byo"])
+        pin = by_prov.get(pid, [])
+        down_min = sum(i["downtimeMinutes"] for i in pin)
+        uptime_pct = round(max(0.0, (43200.0 - down_min) / 43200.0 * 100.0), 4)
+        credit_pct = _calc_sla_credit_pct(uptime_pct, tier["creditBands"])
+        spend = float(p["activeMonthlySpendEur"])
+        claim_eur = round(spend * (credit_pct / 100.0), 2)
+        breached = uptime_pct < float(tier["slaPct"])
+        breach_count += int(breached)
+        tot_credit += claim_eur
+        rows.append({
+            "provider": pid, "displayName": p["displayName"], "contractSlaPct": tier["slaPct"],
+            "incidentCount": len(pin), "downtimeMinutes": down_min, "observedUptimePct": uptime_pct,
+            "slaBreached": breached, "creditPct": credit_pct,
+            "activeMonthlySpendEur": spend, "claimableCreditEur": claim_eur,
+        })
+    return {
+        "monthMinutesBaseline": 43200, "providersAudited": len(rows),
+        "totalIncidents": len(incidents), "breachedProviders": breach_count,
+        "totalClaimableCreditEur": round(tot_credit, 2),
+        "providers": rows,
+        "auditSha256": sha256_canonical_json({"incidents": len(incidents), "breaches": breach_count, "credit": round(tot_credit, 2)}),
     }
