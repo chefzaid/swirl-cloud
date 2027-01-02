@@ -3068,3 +3068,47 @@ def build_bandwidth_audit(
         "items": rows,
         "auditSha256": sha256_canonical_json({"tb": egress_tb, "rate": rate_gb, "sav": monthly_savings, "n": len(rows)}),
     }
+
+
+_DISK_LAYOUT_SPECS: dict[str, dict[str, Any]] = {
+    "raid1-nvme-luks": {"usableRatio": 0.5, "faultTolerance": "1 drive loss (RAID-1 mirror)", "cipher": "aes-xts-plain64 (512-bit LUKS2)", "fs": "ext4/xfs + dm-crypt"},
+    "raid10-nvme-luks": {"usableRatio": 0.5, "faultTolerance": "1 drive per mirror pair (RAID-10)", "cipher": "aes-xts-plain64 (512-bit LUKS2)", "fs": "xfs + dm-crypt"},
+    "zfs-mirror-luks": {"usableRatio": 0.48, "faultTolerance": "1 drive loss + ZFS checksums", "cipher": "ZFS native AES-256-GCM", "fs": "OpenZFS mirror"},
+    "single-nvme-luks": {"usableRatio": 0.96, "faultTolerance": "None (relies on Longhorn replicas)", "cipher": "aes-xts-plain64 (512-bit LUKS2)", "fs": "ext4 + dm-crypt"},
+}
+
+
+def build_storage_layout_plan(
+    plane, *, layout: str = "raid1-nvme-luks", longhorn_reserve_pct: float = 30.0, replica_count: int = 3,
+) -> dict[str, Any]:
+    """Plan EU dedicated-server NVMe RAID/LUKS2 partitioning and Longhorn replicated storage capacity."""
+    lay = str(layout or "raid1-nvme-luks").strip().lower()
+    if lay not in _DISK_LAYOUT_SPECS:
+        raise BareMetalError(f"Unsupported disk layout {lay!r}; choose from {', '.join(sorted(_DISK_LAYOUT_SPECS))}")
+    res_pct = max(10.0, min(50.0, float(longhorn_reserve_pct or 30.0)))
+    reps = max(1, min(3, int(replica_count or 3)))
+    spec = _DISK_LAYOUT_SPECS[lay]
+    fleet, ref_mode = _active_or_reference_fleet(plane, exclude_quarantined=True)
+    rows, total_raw, total_usable, total_lh = [], 0.0, 0.0, 0.0
+    for s in fleet:
+        raw_gib = float(s.get("storage_gib") or 1920)
+        usable = round(raw_gib * spec["usableRatio"], 1)
+        os_etcd = min(120.0, round(usable * 0.15, 1))
+        lh_sched = round(max(0.0, (usable - os_etcd) * (1.0 - res_pct / 100.0)), 1)
+        total_raw, total_usable, total_lh = total_raw + raw_gib, total_usable + usable, total_lh + lh_sched
+        rows.append({
+            "hostname": s["hostname"], "provider": s["provider"], "datacenter": s["datacenter"],
+            "rawStorageGib": raw_gib, "usablePostRaidGib": usable, "osAndEtcdGib": os_etcd,
+            "longhornSchedulableGib": lh_sched, "encryption": spec["cipher"],
+        })
+    net_rep = round(total_lh / reps, 1)
+    return {
+        "mode": ("active-fleet", "reference-3-hoster-fleet")[ref_mode],
+        "layout": lay, "faultTolerance": spec["faultTolerance"], "encryption": spec["cipher"],
+        "filesystem": spec["fs"], "longhornReservePct": res_pct, "replicaCount": reps,
+        "serverCount": len(rows), "totalRawStorageGib": round(total_raw, 1),
+        "totalUsablePostRaidGib": round(total_usable, 1), "totalLonghornSchedulableGib": round(total_lh, 1),
+        "netReplicatedPvcCapacityGib": net_rep, "replicaQuorumMet": len(rows) >= reps,
+        "items": rows,
+        "planSha256": sha256_canonical_json({"lay": lay, "res": res_pct, "reps": reps, "net": net_rep, "n": len(rows)}),
+    }

@@ -278,6 +278,12 @@ def _fleet_governance_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]])
             monthly_egress_tb=_qs_opt_float(qs, "egress_tb") or 20.0,
             hyperscaler_eur_per_gb=_qs_opt_float(qs, "hyperscaler_rate") or 0.085,
         ),
+        "storage-layout": lambda: eu_baremetal.build_storage_layout_plan(
+            ctx.plane,
+            layout=(qs.get("layout", ["raid1-nvme-luks"])[0] or "raid1-nvme-luks").strip(),
+            longhorn_reserve_pct=_qs_opt_float(qs, "reserve_pct") or 30.0,
+            replica_count=_qs_int(qs, "replicas") or 3,
+        ),
     }
 
 

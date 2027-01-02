@@ -1016,6 +1016,7 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/baremetal/wireguard-mesh": {"get": {"summary": "Generate zero-secret WireGuard full-mesh wg0.conf templates & Vault key rotation schedule for EU dedicated servers"}},
     "/v1/baremetal/readiness-seal": {"get": {"summary": "Produce a SHA-256 sealed 5-pillar EU Bare-Metal Sovereignty & Operational Readiness Executive Certificate"}},
     "/v1/baremetal/bandwidth-audit": {"get": {"summary": "Audit EU dedicated-server unmetered/included bandwidth & calculate egress savings vs hyperscaler cloud fees"}},
+    "/v1/baremetal/storage-layout": {"get": {"summary": "Plan EU dedicated-server NVMe RAID/LUKS2 disk layouts & Longhorn 30%-reserve replicated PVC capacity"}},
     "/v1/projects/{org}/{project}/keys": {"get": {"summary": "List project API key metadata (never hashes or secrets)"}, "post": {"summary": "Create a hashed project API key (token returned once)"}},
     "/v1/projects/{org}/{project}/keys/{id}": {"delete": {"summary": "Revoke a project API key"}},
     "/v1/projects/{org}/{project}/quotas": {"get": {"summary": "Read project quotas and current usage"}, "put": {"summary": "Update project quotas and monthly EUR ceiling"}},
