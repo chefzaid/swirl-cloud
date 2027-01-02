@@ -256,7 +256,7 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
         ),
         "scale-advisor": lambda: eu_baremetal.advise_baremetal_expansion(
             ctx.plane,
-            live_capacity=ctx.live_k8s.get_cluster_capacity() if getattr(ctx, "live_k8s", None) and getattr(ctx.live_k8s, "available", False) else None,
+            live_capacity=ctx.k8s_client.get_cluster_capacity() if getattr(ctx, "k8s_client", None) and getattr(ctx.k8s_client, "available", False) else None,
             cpu_pct_override=_qs_opt_float(qs, "cpu_pct"),
             ram_pct_override=_qs_opt_float(qs, "ram_pct"),
             node_count_override=_qs_int(qs, "nodes") or None,
