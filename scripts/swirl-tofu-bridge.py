@@ -184,6 +184,16 @@ def _build_bridge_request(base_url: str, method: str, path: str, *, api_key: str
     return url, Request(url, data=data, method=method, headers=headers)
 
 
+def _format_bridge_http_error(err: HTTPError, method: str, path: str) -> str:
+    with err:
+        raw = err.read(65536).decode("utf-8", errors="replace")
+        try:
+            msg = json.loads(raw).get("error", raw)
+        except json.JSONDecodeError:
+            msg = raw
+        return f"HTTP {err.code} {method} {path}: {msg}"
+
+
 def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload: dict | None = None, idempotency_key: str | None = None) -> dict:
     url, req = _build_bridge_request(base_url, method, path, api_key=api_key, payload=payload, idempotency_key=idempotency_key)
     try:
@@ -196,13 +206,7 @@ def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload
                 raise BridgeError(f"Unexpected non-object JSON response for {method} {path}")
             return parsed_resp
     except HTTPError as err:
-        with err:
-            raw = err.read(65536).decode("utf-8", errors="replace")
-            try:
-                msg = json.loads(raw).get("error", raw)
-            except json.JSONDecodeError:
-                msg = raw
-            raise BridgeError(f"HTTP {err.code} {method} {path}: {msg}") from None
+        raise BridgeError(_format_bridge_http_error(err, method, path)) from None
     except URLError as err:
         raise BridgeError(f"Connection failed for {url}: {err.reason}") from None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
@@ -229,12 +233,7 @@ _SIMPLE_SPEC_ATTRS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
-def _build_vm_spec(attrs: dict, addr_to_id: dict[str, str]) -> dict[str, object]:
-    spec: dict[str, object] = {"image": attrs.get("image", "ubuntu-24.04-lts")}
-    if "network_id" in attrs:
-        spec["networkId"] = _resolve_val(attrs["network_id"], addr_to_id)
-    if "volume_ids" in attrs:
-        spec["volumeIds"] = _resolve_val(attrs["volume_ids"], addr_to_id)
+def _apply_vm_compute_flags(attrs: dict, spec: dict[str, object]) -> None:
     if "confidential_vm" in attrs:
         if not isinstance(attrs["confidential_vm"], bool):
             raise BridgeError("vm.confidential_vm must be a boolean")
@@ -246,6 +245,15 @@ def _build_vm_spec(attrs: dict, addr_to_id: dict[str, str]) -> dict[str, object]
         spec["gpus"] = int(attrs["gpus"])
     if "gpu_device_name" in attrs:
         spec["gpuDeviceName"] = attrs["gpu_device_name"]
+
+
+def _build_vm_spec(attrs: dict, addr_to_id: dict[str, str]) -> dict[str, object]:
+    spec: dict[str, object] = {"image": attrs.get("image", "ubuntu-24.04-lts")}
+    if "network_id" in attrs:
+        spec["networkId"] = _resolve_val(attrs["network_id"], addr_to_id)
+    if "volume_ids" in attrs:
+        spec["volumeIds"] = _resolve_val(attrs["volume_ids"], addr_to_id)
+    _apply_vm_compute_flags(attrs, spec)
     return spec
 
 
@@ -275,22 +283,29 @@ def _build_postgres_spec(attrs: dict) -> dict[str, object]:
     return spec
 
 
-def _build_lb_or_public_ip_spec(kind: str, attrs: dict, addr_to_id: dict[str, str]) -> dict:
+def _build_public_ip_spec(attrs: dict) -> dict[str, object]:
     spec: dict[str, object] = {}
+    if "reverse_dns" in attrs:
+        spec["reverseDns"] = attrs["reverse_dns"]
+    if "allow_smtp_port_25" in attrs:
+        if not isinstance(attrs["allow_smtp_port_25"], bool):
+            raise BridgeError("public_ip.allow_smtp_port_25 must be a boolean")
+        if attrs["allow_smtp_port_25"] is True:
+            spec["allowSmtpPort25"] = True
+    return spec
+
+
+def _build_lb_or_public_ip_spec(kind: str, attrs: dict, addr_to_id: dict[str, str]) -> dict:
     if kind == "loadbalancer":
+        spec: dict[str, object] = {}
         if "visibility" in attrs:
             spec["visibility"] = attrs["visibility"]
         if "floating_ip_id" in attrs:
             spec["floatingIpId"] = _resolve_val(attrs["floating_ip_id"], addr_to_id)
-    elif kind == "public_ip":
-        if "reverse_dns" in attrs:
-            spec["reverseDns"] = attrs["reverse_dns"]
-        if "allow_smtp_port_25" in attrs:
-            if not isinstance(attrs["allow_smtp_port_25"], bool):
-                raise BridgeError("public_ip.allow_smtp_port_25 must be a boolean")
-            if attrs["allow_smtp_port_25"] is True:
-                spec["allowSmtpPort25"] = True
-    return spec
+        return spec
+    if kind == "public_ip":
+        return _build_public_ip_spec(attrs)
+    return {}
 
 
 def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
@@ -309,6 +324,35 @@ def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
     return _build_lb_or_public_ip_spec(kind, attrs, addr_to_id)
 
 
+def _classify_plan_resource(res: dict, existing: dict | None) -> tuple[str, dict]:
+    if existing is None:
+        return "create", {
+            "action": "create",
+            "address": res["address"],
+            "kind": res["kind"],
+            "name": res["name"],
+            "size": res["size"],
+            "region": res["region"],
+        }
+    if res["kind"] not in ("network", "firewall") and existing["size"] != res["size"]:
+        return "resize", {
+            "action": "resize",
+            "address": res["address"],
+            "resource_id": existing["id"],
+            "kind": res["kind"],
+            "name": res["name"],
+            "from_size": existing["size"],
+            "to_size": res["size"],
+        }
+    return "noop", {
+        "action": "noop",
+        "address": res["address"],
+        "resource_id": existing["id"],
+        "kind": res["kind"],
+        "name": res["name"],
+    }
+
+
 def compute_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False) -> dict:
     """Compute a non-destructive declarative plan against a live /v1 endpoint."""
     org = parsed["org"]
@@ -318,52 +362,25 @@ def compute_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = Fal
     )["items"]
     remote_by_key = {(r["kind"], r["name"]): r for r in remote if not r.get("deleted_at")}
 
-    creates: list[dict] = []
-    resizes: list[dict] = []
-    noops: list[dict] = []
+    buckets: dict[str, list[dict]] = {"create": [], "resize": [], "noop": []}
     desired_keys: set[tuple[str, str]] = set()
-
     for res in parsed["resources"]:
         key = (res["kind"], res["name"])
         desired_keys.add(key)
-        existing = remote_by_key.get(key)
-        if existing is None:
-            creates.append({
-                "action": "create",
-                "address": res["address"],
-                "kind": res["kind"],
-                "name": res["name"],
-                "size": res["size"],
-                "region": res["region"],
-            })
-        elif res["kind"] not in ("network", "firewall") and existing["size"] != res["size"]:
-            resizes.append({
-                "action": "resize",
-                "address": res["address"],
-                "resource_id": existing["id"],
-                "kind": res["kind"],
-                "name": res["name"],
-                "from_size": existing["size"],
-                "to_size": res["size"],
-            })
-        else:
-            noops.append({
-                "action": "noop",
-                "address": res["address"],
-                "resource_id": existing["id"],
-                "kind": res["kind"],
-                "name": res["name"],
-            })
+        bucket_name, entry = _classify_plan_resource(res, remote_by_key.get(key))
+        buckets[bucket_name].append(entry)
+    creates, resizes, noops = buckets["create"], buckets["resize"], buckets["noop"]
 
-    destroys: list[dict] = []
-    for key, rem in sorted(remote_by_key.items()):
-        if key not in desired_keys:
-            destroys.append({
-                "action": "destroy" if prune else "unmanaged_remote",
-                "resource_id": rem["id"],
-                "kind": rem["kind"],
-                "name": rem["name"],
-            })
+    destroys = [
+        {
+            "action": "destroy" if prune else "unmanaged_remote",
+            "resource_id": rem["id"],
+            "kind": rem["kind"],
+            "name": rem["name"],
+        }
+        for key, rem in sorted(remote_by_key.items())
+        if key not in desired_keys
+    ]
 
     has_changes = bool(creates or resizes or (prune and destroys))
     return {
