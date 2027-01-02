@@ -469,6 +469,44 @@ def _add_resource_kind_parsers(sub):
             _add_vm_kind_parsers(rsub)
 
 
+def _add_platform_resource_parsers(sub):
+    key_p = sub.add_parser("key", help="Manage hashed project API keys")
+    key_sub = key_p.add_subparsers(dest="action", required=True)
+    key_sub.add_parser("list")
+    kc = key_sub.add_parser("create")
+    kc.add_argument("--name", required=True)
+    kc.add_argument("--key-role", default="developer", choices=cp.ROLES)
+    kc.add_argument("--expires-days", type=int, default=90)
+    kc.add_argument("--tag-scope", action="append", default=[])
+    key_sub.add_parser("revoke").add_argument("key_id")
+
+    host_p = sub.add_parser("host", help="Manage hypervisor hosts as capacity")
+    host_sub = host_p.add_subparsers(dest="action", required=True)
+    host_sub.add_parser("list").add_argument("--region")
+    he = host_sub.add_parser("enroll")
+    he.add_argument("--name", required=True)
+    he.add_argument("--region", default="eu-west-1")
+    he.add_argument("--zone", default="a")
+    he.add_argument("--arch", default="x86_64", choices=("x86_64", "arm64"))
+    he.add_argument("--vcpu", type=float, required=True)
+    he.add_argument("--memory-mib", type=int, required=True)
+    he.add_argument("--disk-gib", type=int, required=True)
+    he.add_argument("--gpus", type=int, default=0)
+    host_sub.add_parser("drain").add_argument("host_id")
+    host_sub.add_parser("retire").add_argument("host_id")
+
+    snap_p = sub.add_parser("snapshot", help="Manage VM and volume snapshots and clones")
+    snap_sub = snap_p.add_subparsers(dest="action", required=True)
+    snap_sub.add_parser("list")
+    sc = snap_sub.add_parser("create")
+    sc.add_argument("resource_id")
+    sc.add_argument("--name", required=True)
+    sc.add_argument("--retention-days", type=int, default=14)
+    sr = snap_sub.add_parser("restore")
+    sr.add_argument("snapshot_id")
+    sr.add_argument("--name", required=True)
+
+
 def _add_platform_parsers(sub):
     login_p = sub.add_parser("login", help="Save remote Swirl Cloud API endpoint and bearer token (~/.config/swirl/config.json)")
     login_p.add_argument("--endpoint", required=True)
@@ -513,42 +551,7 @@ def _add_platform_parsers(sub):
     sub.add_parser("events", help="Show append-only project audit events").add_argument("--role-filter", choices=cp.ROLES, help="Filter audit events by actor role (e.g. agent)")
     sub.add_parser("drift", help="Compare desired DB state against live driver state").add_argument("--refresh", action="store_true", help="Force an immediate live sweep in remote --api-url mode")
     sub.add_parser("export-tofu", help="Export project resources as OpenTofu HCL").add_argument("--endpoint", default="http://127.0.0.1:8090/v1")
-
-    key_p = sub.add_parser("key", help="Manage hashed project API keys")
-    key_sub = key_p.add_subparsers(dest="action", required=True)
-    key_sub.add_parser("list")
-    kc = key_sub.add_parser("create")
-    kc.add_argument("--name", required=True)
-    kc.add_argument("--key-role", default="developer", choices=cp.ROLES)
-    kc.add_argument("--expires-days", type=int, default=90)
-    kc.add_argument("--tag-scope", action="append", default=[])
-    key_sub.add_parser("revoke").add_argument("key_id")
-
-    host_p = sub.add_parser("host", help="Manage hypervisor hosts as capacity")
-    host_sub = host_p.add_subparsers(dest="action", required=True)
-    host_sub.add_parser("list").add_argument("--region")
-    he = host_sub.add_parser("enroll")
-    he.add_argument("--name", required=True)
-    he.add_argument("--region", default="eu-west-1")
-    he.add_argument("--zone", default="a")
-    he.add_argument("--arch", default="x86_64", choices=("x86_64", "arm64"))
-    he.add_argument("--vcpu", type=float, required=True)
-    he.add_argument("--memory-mib", type=int, required=True)
-    he.add_argument("--disk-gib", type=int, required=True)
-    he.add_argument("--gpus", type=int, default=0)
-    host_sub.add_parser("drain").add_argument("host_id")
-    host_sub.add_parser("retire").add_argument("host_id")
-
-    snap_p = sub.add_parser("snapshot", help="Manage VM and volume snapshots and clones")
-    snap_sub = snap_p.add_subparsers(dest="action", required=True)
-    snap_sub.add_parser("list")
-    sc = snap_sub.add_parser("create")
-    sc.add_argument("resource_id")
-    sc.add_argument("--name", required=True)
-    sc.add_argument("--retention-days", type=int, default=14)
-    sr = snap_sub.add_parser("restore")
-    sr.add_argument("snapshot_id")
-    sr.add_argument("--name", required=True)
+    _add_platform_resource_parsers(sub)
 
 
 def _add_live_ops_parsers(live_sub, _ns_arg):
@@ -601,6 +604,10 @@ def _add_live_ops_parsers(live_sub, _ns_arg):
     _ns_arg("pod-metrics", "pod", "Fetch live Prometheus CPU, memory, and network time-series metrics for a specific pod").add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
     live_sub.add_parser("top", help="Show live SRE top-consuming pods by CPU, memory, network I/O, and restarts from Prometheus").add_argument("--limit", type=int, default=10)
     live_sub.add_parser("traffic", help="Show live Traefik Ingress HTTP RPS, 2xx/4xx/5xx error rates, and P95 latency ms per service").add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
+    _add_live_sre_parsers(live_sub, _ns_arg)
+
+
+def _add_live_sre_parsers(live_sub, _ns_arg):
     lsrch = live_sub.add_parser("search", help="Unified live cluster-wide search across Pods, Deployments, StatefulSets, Ingresses, CronJobs, and Argo CD apps")
     lsrch.add_argument("query", nargs="?", default="")
     lsrch.add_argument("--limit", type=int, default=40)
@@ -747,6 +754,10 @@ def _add_baremetal_parsers(sub):
     bis.add_argument("server_id")
     op = bm_sub.add_parser("order-payload", help="Compile secret-free provider REST order payload & live preflight checks")
     op.add_argument("server_id")
+    _add_baremetal_advisor_parsers(bm_sub)
+
+
+def _add_baremetal_advisor_parsers(bm_sub):
     bm_sub.add_parser("blueprints", help="List curated multi-hoster sovereign EU cluster blueprints")
     bpp = bm_sub.add_parser("blueprint-plan", help="Preview a multi-hoster EU cluster blueprint EUR cost, resilience & HCL")
     bpp.add_argument("--blueprint", required=True, choices=sorted(eu_baremetal.CLUSTER_BLUEPRINTS))
@@ -1512,24 +1523,8 @@ def _run_remote_baremetal_server_action(args, base):
     }))
 
 
-def _run_remote_baremetal(args, base):
-    act = args.action
-    simple = {
-        "providers": ("GET", "/v1/baremetal/providers", None, None),
-        "servers": ("GET", "/v1/baremetal/servers", None, None),
-        "topology": ("POST", "/v1/baremetal/topology/analyze", {"planned": []}, None),
-        "tofu-export": ("GET", "/v1/baremetal/tofu-export", None, None),
-        "wipe-certificates": ("GET", "/v1/baremetal/wipe-certificates", None, None),
-        "summary": ("GET", "/v1/baremetal/summary", None, None),
-        "blueprints": ("GET", "/v1/baremetal/blueprints", None, None),
-        "blueprint-plan": ("POST", "/v1/baremetal/blueprints/plan", {"blueprint_id": getattr(args, "blueprint", ""), "prefix": getattr(args, "prefix", "eu-prod")}, None),
-        "network-plan": ("GET", "/v1/baremetal/network/plan", None, {"provider": getattr(args, "provider", None)}),
-        "ansible-inventory": ("GET", "/v1/baremetal/ansible-inventory", None, {"include_quarantined": (None, "true")[bool(getattr(args, "include_quarantined", False))], "ansible_user": getattr(args, "ansible_user", "swirl")}),
-        "tco": ("GET", "/v1/baremetal/tco", None, {"months": getattr(args, "months", 12)}),
-        "compliance-report": ("GET", "/v1/baremetal/compliance-report", None, None),
-        "watchlists": ("GET", "/v1/baremetal/auction/watchlists", None, None),
-        "auction-matches": ("GET", "/v1/baremetal/auction/matches", None, {"live": (None, "true")[bool(getattr(args, "live", False))]}),
-        "maintenance-plan": ("GET", "/v1/baremetal/maintenance-plan", None, {"target_os": getattr(args, "target_os", "ubuntu-24.04-lts"), "max_concurrent": getattr(args, "max_concurrent", 1)}),
+def _remote_baremetal_advisor_routes(args):
+    return {
         "scale-advisor": ("GET", "/v1/baremetal/scale-advisor", None, {
             "cpu_pct": getattr(args, "cpu_pct", None), "ram_pct": getattr(args, "ram_pct", None),
             "nodes": getattr(args, "nodes", None), "target_pct": getattr(args, "target_pct", 65.0),
@@ -1565,6 +1560,27 @@ def _run_remote_baremetal(args, base):
             "refresh_horizon_months": getattr(args, "refresh_horizon_months", 36),
             "notice_lead_days": getattr(args, "notice_lead_days", 30),
         }),
+    }
+
+
+def _run_remote_baremetal(args, base):
+    act = args.action
+    simple = {
+        "providers": ("GET", "/v1/baremetal/providers", None, None),
+        "servers": ("GET", "/v1/baremetal/servers", None, None),
+        "topology": ("POST", "/v1/baremetal/topology/analyze", {"planned": []}, None),
+        "tofu-export": ("GET", "/v1/baremetal/tofu-export", None, None),
+        "wipe-certificates": ("GET", "/v1/baremetal/wipe-certificates", None, None),
+        "summary": ("GET", "/v1/baremetal/summary", None, None),
+        "blueprints": ("GET", "/v1/baremetal/blueprints", None, None),
+        "blueprint-plan": ("POST", "/v1/baremetal/blueprints/plan", {"blueprint_id": getattr(args, "blueprint", ""), "prefix": getattr(args, "prefix", "eu-prod")}, None),
+        "network-plan": ("GET", "/v1/baremetal/network/plan", None, {"provider": getattr(args, "provider", None)}),
+        "ansible-inventory": ("GET", "/v1/baremetal/ansible-inventory", None, {"include_quarantined": (None, "true")[bool(getattr(args, "include_quarantined", False))], "ansible_user": getattr(args, "ansible_user", "swirl")}),
+        "tco": ("GET", "/v1/baremetal/tco", None, {"months": getattr(args, "months", 12)}),
+        "compliance-report": ("GET", "/v1/baremetal/compliance-report", None, None),
+        "watchlists": ("GET", "/v1/baremetal/auction/watchlists", None, None),
+        "auction-matches": ("GET", "/v1/baremetal/auction/matches", None, {"live": (None, "true")[bool(getattr(args, "live", False))]}),
+        "maintenance-plan": ("GET", "/v1/baremetal/maintenance-plan", None, {"target_os": getattr(args, "target_os", "ubuntu-24.04-lts"), "max_concurrent": getattr(args, "max_concurrent", 1)}),
         "watchlist-add": ("POST", "/v1/baremetal/auction/watchlists", {
             "name": getattr(args, "name", ""), "max_monthly_eur": getattr(args, "max_eur", 0.0),
             "min_cores": getattr(args, "min_cores", 8), "min_ram_gib": getattr(args, "min_ram_gib", 64),
@@ -1582,6 +1598,7 @@ def _run_remote_baremetal(args, base):
             "vlan_id": getattr(args, "vlan_id", ""), "approved_by": getattr(args, "approved_by", None) or None,
             "dry_run": getattr(args, "dry_run", False),
         }, None),
+        **_remote_baremetal_advisor_routes(args),
     }
     if act in simple:
         method, path, payload, query = simple[act]
