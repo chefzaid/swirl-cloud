@@ -235,28 +235,8 @@ def _handle_recommend_and_topology(ctx: RouteContext, handler, method: str, part
     return False
 
 
-def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str]) -> bool:
-    sub = parts[2]
-    if method != "GET":
-        return False
-    if sub == "network" and len(parts) == 4 and parts[3] == "plan":
-        prov = (parse_qs(parsed.query).get("provider", [""])[0] or "").strip() or None
-        return bool(handler._send(200, eu_baremetal.render_private_network_plan(ctx.plane, provider=prov)))
-    if len(parts) != 3:
-        return False
-    qs = parse_qs(parsed.query)
-    dispatch = {
-        "wipe-certificates": lambda: (lambda cs: {"count": len(cs), "items": cs})(eu_baremetal.list_wipe_certificates(ctx.plane)),
-        "summary": lambda: eu_baremetal.summarize_fleet_finops(ctx.plane),
-        "tofu-export": lambda: (lambda fl: {"serverCount": len(fl), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fl), "hclSha256": eu_baremetal.sha256_canonical_json({"hcl": eu_baremetal.render_baremetal_tofu_hcl(fl)})})(eu_baremetal.list_servers(ctx.plane, include_decommissioned=False)),
-        "ansible-inventory": lambda: eu_baremetal.render_ansible_inventory(ctx.plane, include_quarantined=_qs_bool(qs, "include_quarantined"), ansible_user=(qs.get("ansible_user", ["swirl"])[0] or "swirl").strip()),
-        "tco": lambda: eu_baremetal.compute_fleet_tco(ctx.plane, months=_qs_int(qs, "months") or 12),
-        "compliance-report": lambda: eu_baremetal.build_baremetal_compliance_report(ctx.plane),
-        "maintenance-plan": lambda: eu_baremetal.build_maintenance_plan(
-            ctx.plane,
-            target_os=(qs.get("target_os", ["ubuntu-24.04-lts"])[0] or "ubuntu-24.04-lts").strip(),
-            max_concurrent_workers=_qs_int(qs, "max_concurrent") or 1,
-        ),
+def _fleet_advisor_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -> dict:
+    return {
         "scale-advisor": lambda: eu_baremetal.advise_baremetal_expansion(
             ctx.plane,
             live_capacity=ctx.k8s_client.get_cluster_capacity() if getattr(ctx, "k8s_client", None) and getattr(ctx.k8s_client, "available", False) else None,
@@ -297,6 +277,37 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
             refresh_horizon_months=_qs_int(qs, "refresh_horizon_months") or 36,
             notice_lead_days=_qs_int(qs, "notice_lead_days") or 30,
         ),
+        "migration-plan": lambda: eu_baremetal.build_migration_plan(
+            ctx.plane,
+            target_provider=(qs.get("target_provider", [""])[0] or "").strip(),
+            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
+        ),
+    }
+
+
+def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str]) -> bool:
+    sub = parts[2]
+    if method != "GET":
+        return False
+    if sub == "network" and len(parts) == 4 and parts[3] == "plan":
+        prov = (parse_qs(parsed.query).get("provider", [""])[0] or "").strip() or None
+        return bool(handler._send(200, eu_baremetal.render_private_network_plan(ctx.plane, provider=prov)))
+    if len(parts) != 3:
+        return False
+    qs = parse_qs(parsed.query)
+    dispatch = {
+        "wipe-certificates": lambda: (lambda cs: {"count": len(cs), "items": cs})(eu_baremetal.list_wipe_certificates(ctx.plane)),
+        "summary": lambda: eu_baremetal.summarize_fleet_finops(ctx.plane),
+        "tofu-export": lambda: (lambda fl: {"serverCount": len(fl), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fl), "hclSha256": eu_baremetal.sha256_canonical_json({"hcl": eu_baremetal.render_baremetal_tofu_hcl(fl)})})(eu_baremetal.list_servers(ctx.plane, include_decommissioned=False)),
+        "ansible-inventory": lambda: eu_baremetal.render_ansible_inventory(ctx.plane, include_quarantined=_qs_bool(qs, "include_quarantined"), ansible_user=(qs.get("ansible_user", ["swirl"])[0] or "swirl").strip()),
+        "tco": lambda: eu_baremetal.compute_fleet_tco(ctx.plane, months=_qs_int(qs, "months") or 12),
+        "compliance-report": lambda: eu_baremetal.build_baremetal_compliance_report(ctx.plane),
+        "maintenance-plan": lambda: eu_baremetal.build_maintenance_plan(
+            ctx.plane,
+            target_os=(qs.get("target_os", ["ubuntu-24.04-lts"])[0] or "ubuntu-24.04-lts").strip(),
+            max_concurrent_workers=_qs_int(qs, "max_concurrent") or 1,
+        ),
+        **_fleet_advisor_read_dispatch(ctx, qs),
     }
     fn = dispatch.get(sub)
     return bool(handler._send(200, fn())) if fn is not None else False

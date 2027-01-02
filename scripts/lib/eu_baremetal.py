@@ -2411,3 +2411,82 @@ def build_renewal_calendar(
         "items": items,
         "calendarSha256": sha256_canonical_json({"asOf": ref_dt.strftime("%Y-%m-%d"), "horizon": horizon, "servers": [(r["serverId"], r["nextRenewalDate"]) for r in items]}),
     }
+
+
+def _pick_migration_target(
+    srv: dict[str, Any], offers: list[dict[str, Any]], target_provider: str, max_mo: float | None,
+) -> dict[str, Any] | None:
+    tp = target_provider.strip().lower()
+    pool = [
+        o for o in offers
+        if int(o.get("cores") or 0) >= int(srv["cores"])
+        and int(o.get("ramGib") or 0) >= int(srv["ram_gib"])
+        and (not tp or o["provider"] == tp)
+        and (max_mo is None or float(o.get("monthlyEur") or 0.0) <= max_mo)
+    ]
+    if not pool:
+        return None
+    pool.sort(key=lambda o: (int(o["provider"] == srv["provider"]), float(o.get("monthlyEur") or 9999.0), o["sku"]))
+    return pool[0]
+
+
+def _build_migration_entry(
+    srv: dict[str, Any], offers: list[dict[str, Any]], target_provider: str, max_mo: float | None,
+) -> dict[str, Any]:
+    cand = _pick_migration_target(srv, offers, target_provider, max_mo)
+    cur_mo = float(srv.get("monthly_eur") or 0.0)
+    new_mo = float(cand["monthlyEur"]) if cand else cur_mo
+    target_prov = cand["provider"] if cand else srv["provider"]
+    target_dc = (cand.get("datacenters") or [srv["datacenter"]])[0] if cand else srv["datacenter"]
+    new_host = f"{srv['hostname']}-v2"
+    return {
+        "sourceServerId": srv["id"], "sourceHostname": srv["hostname"],
+        "sourceProvider": srv["provider"], "sourceDatacenter": srv["datacenter"],
+        "k3sRole": srv["k3s_role"], "currentMonthlyEur": cur_mo,
+        "targetProvider": target_prov, "targetDatacenter": target_dc,
+        "targetSku": cand["sku"] if cand else srv["sku"],
+        "targetMonthlyEur": new_mo, "monthlyDeltaEur": round(new_mo - cur_mo, 2),
+        "crossProviderMove": target_prov != srv["provider"],
+        "estimatedDowntimeMinutes": (0, 15)[srv["k3s_role"] == "control-plane"],
+        "cutoverSteps": [
+            f"Provision {new_host} ({target_prov}/{target_dc}) via POST /v1/baremetal/servers",
+            f"Run SSH hardware burn-in gate & enroll {new_host} into cluster",
+            f"Join {new_host} to private WireGuard/L2 mesh & rebalance Longhorn replicas",
+            f"Cordon & drain {srv['hostname']} after replica health == 100%",
+            f"Shift Floating/Failover IP or BGP announcement to {new_host}",
+            f"Decommission {srv['hostname']} & archive ISO 27001 SHA-256 wipe certificate",
+        ],
+    }
+
+
+def build_migration_plan(
+    plane: cp.CloudControlPlane,
+    *,
+    target_provider: str = "",
+    max_monthly_eur: float | None = None,
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Plan zero-downtime cross-hoster EU dedicated server migrations & hardware replacements."""
+    ensure_baremetal_schema(plane)
+    offers = bm_cat.search_offerings(sort_by="monthly_eur", catalog_path=catalog_path)["items"]
+    active = list_servers(plane, include_decommissioned=False)
+    ref_mode = not active
+    targets_src = active or [{
+        "id": "bm-ref-01", "hostname": "eu-node-01", "provider": "ovhcloud", "datacenter": "GRA",
+        "k3s_role": "worker", "cores": 8, "ram_gib": 64, "sku": "ovh-rise-2", "monthly_eur": 89.99,
+    }]
+    plans = [_build_migration_entry(s, offers, target_provider, max_monthly_eur) for s in targets_src]
+    tot_cur = round(sum(p["currentMonthlyEur"] for p in plans), 2)
+    tot_new = round(sum(p["targetMonthlyEur"] for p in plans), 2)
+    cross_cnt = sum(1 for p in plans if p["crossProviderMove"])
+    return {
+        "mode": ("active-fleet", "reference-migration")[ref_mode],
+        "targetProviderFilter": target_provider.strip().lower() or "any-cross-hoster",
+        "migrationCount": len(plans), "crossProviderMoves": cross_cnt,
+        "currentMonthlyEur": tot_cur, "projectedMonthlyEur": tot_new,
+        "monthlySavingsEur": round(tot_cur - tot_new, 2),
+        "annualSavingsEur": round((tot_cur - tot_new) * 12.0, 2),
+        "zeroDowntimeEligible": all(p["estimatedDowntimeMinutes"] == 0 for p in plans),
+        "migrations": plans,
+        "planSha256": sha256_canonical_json({"mode": ref_mode, "plans": [(p["sourceHostname"], p["targetSku"]) for p in plans]}),
+    }
