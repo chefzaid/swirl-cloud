@@ -436,26 +436,14 @@ function _renderInlineMarkdownLink(p, currentSection) {
 
 function renderInlineMarkdown(text, currentSection = "", allowLinks = true) {
   const frag = document.createDocumentFragment();
-  const re = allowLinks
-    ? /(`[^`]+`|\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*)/g
-    : /(`[^`]+`|\*\*[^*]+\*\*)/g;
-  const parts = String(text || "").split(re);
-  parts.forEach((p) => {
+  const re = allowLinks ? /(`[^`]+`|\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*)/g : /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  String(text || "").split(re).forEach((p) => {
     if (!p) return;
-    if (p.startsWith("`") && p.endsWith("`") && p.length > 2) {
-      frag.appendChild(el("code", { class: "inline-code", text: p.slice(1, -1) }));
-      return;
-    }
+    if (p.startsWith("`") && p.endsWith("`") && p.length > 2) { frag.appendChild(el("code", { class: "inline-code", text: p.slice(1, -1) })); return; }
     if (p.startsWith("**") && p.endsWith("**") && p.length > 4) {
-      const strong = el("strong");
-      strong.appendChild(renderInlineMarkdown(p.slice(2, -2), currentSection, false));
-      frag.appendChild(strong);
-      return;
+      const strong = el("strong"); strong.appendChild(renderInlineMarkdown(p.slice(2, -2), currentSection, false)); frag.appendChild(strong); return;
     }
-    if (allowLinks && p.startsWith("[") && p.includes("](") && p.endsWith(")")) {
-      frag.appendChild(_renderInlineMarkdownLink(p, currentSection));
-      return;
-    }
+    if (allowLinks && p.startsWith("[") && p.includes("](") && p.endsWith(")")) { frag.appendChild(_renderInlineMarkdownLink(p, currentSection)); return; }
     frag.appendChild(document.createTextNode(p));
   });
   return frag;
@@ -630,23 +618,18 @@ async function renderDocs(container) {
   container.appendChild(pageHeader(t("navDocs"), t("docsDesc"), "overview", []));
   if (!state.docsArticles.length && !state.docsQuery && !state.docsSection) {
     const d = await apiGetOr("/docs", { sections: [], articles: [] });
-    state.docsSections = d.sections || [];
-    state.docsArticles = d.articles || [];
+    state.docsSections = d.sections || []; state.docsArticles = d.articles || [];
   }
   const totalArticles = state.docsSections.reduce((acc, s) => acc + Number(s.count || 0), 0) || state.docsArticles.length;
-  const listTitleEl = el("div", { class: "card-title", style: "margin-bottom:10px", text: `Articles (${state.docsArticles.length})` });
-  const listBodyEl = el("div", { class: "docs-list" });
+  const [listTitleEl, listBodyEl] = [el("div", { class: "card-title", style: "margin-bottom:10px", text: `Articles (${state.docsArticles.length})` }), el("div", { class: "docs-list" })];
   _populateDocsList(listTitleEl, listBodyEl);
-
   let docsSearchSeq = 0;
   const searchIn = el("input", { class: "search-input", type: "search", value: state.docsQuery, placeholder: `Search all ${totalArticles} help pages...` });
   searchIn.addEventListener("input", async () => {
-    const seq = ++docsSearchSeq;
-    state.docsQuery = searchIn.value;
+    const seq = ++docsSearchSeq; state.docsQuery = searchIn.value;
     const res = await apiGetOr(`/docs?q=${encodeURIComponent(state.docsQuery.trim())}&section=${encodeURIComponent(state.docsSection)}`, { articles: [] });
     if (seq !== docsSearchSeq) return;
-    state.docsArticles = res.articles || [];
-    _populateDocsList(listTitleEl, listBodyEl);
+    state.docsArticles = res.articles || []; _populateDocsList(listTitleEl, listBodyEl);
   });
   container.appendChild(toolbarRow("", _renderDocsSectionPills(), searchIn));
   if (!state.docsActiveArticle && state.docsArticles.length) { openDocArticle(state.docsArticles[0].id); return; }
@@ -850,26 +833,20 @@ function _renderMarketplaceAppsCard(slot, mktData) {
 
 async function _openPlatformModuleInstallPlanModal(m) {
   try {
-    const res = await apiRequest("POST", "/catalog/modules/plan-install", { module: m.slug, installed: ["postgresql"], available_ram_mib: 8192 });
-    const p = res.plan;
+    const p = (await apiRequest("POST", "/catalog/modules/plan-install", { module: m.slug, installed: ["postgresql"], available_ram_mib: 8192 })).plan;
     const modalBtns = [btnSm("Copy Helm Command", () => copyText(p.helmCommand, `${m.slug} Helm command`))];
-    if (state.me && state.me.live_gitlab && m.valuesToggle) {
-      modalBtns.push(btnSm("Open Live GitOps MR", async () => {
-        try {
-          const mr = await apiRequest("POST", "/v1/live/gitlab/module-mr", { module: m.slug, values_toggle: m.valuesToggle, enabled: true });
-          closeModal();
-          toast(`Opened GitLab MR !${mr.iid} to enable ${m.slug}`, "ok");
-          openModal(`GitOps MR !${mr.iid} — Enable ${m.name}`, divBox(callout(`Updated k8s/values.yaml on branch ${mr.sourceBranch} (${mr.commitSha}). Merge to reconcile via Argo CD.`, "ok"), codeBox(mr.webUrl)), [
-            btnSm("Copy MR URL", () => copyText(mr.webUrl, "GitOps MR URL")), btn(t("close"), closeModal),
-          ]);
-        } catch (e) { toast(e.message, "err"); }
-      }, "btn btn-sm btn-primary"));
-    }
+    if (state.me && state.me.live_gitlab && m.valuesToggle) modalBtns.push(btnSm("Open Live GitOps MR", async () => {
+      try {
+        const mr = await apiRequest("POST", "/v1/live/gitlab/module-mr", { module: m.slug, values_toggle: m.valuesToggle, enabled: true });
+        closeModal(); toast(`Opened GitLab MR !${mr.iid} to enable ${m.slug}`, "ok");
+        openModal(`GitOps MR !${mr.iid} — Enable ${m.name}`, divBox(callout(`Updated k8s/values.yaml on branch ${mr.sourceBranch} (${mr.commitSha}). Merge to reconcile via Argo CD.`, "ok"), codeBox(mr.webUrl)), [
+          btnSm("Copy MR URL", () => copyText(mr.webUrl, "GitOps MR URL")), btn(t("close"), closeModal),
+        ]);
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary"));
     modalBtns.push(btn(t("close"), closeModal));
-    openModal(`Platform Module Install Plan — ${m.name}`, divBox(actionRow("margin-bottom:10px",
-        cellPill(`Order: ${(p.installOrder || []).join(" → ") || "already installed"}`, "ok"),
-        cellPill(`+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB`),
-      ),
+    openModal(`Platform Module Install Plan — ${m.name}`, divBox(
+      actionRow("margin-bottom:10px", cellPill(`Order: ${(p.installOrder || []).join(" → ") || "already installed"}`, "ok"), cellPill(`+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB`)),
       renderCodeBox(p.helmCommand || "# Core module already enabled", "bash"),
     ), modalBtns);
   } catch (e) { toast(e.message, "err"); }
@@ -971,27 +948,21 @@ function _renderMarketplaceDeploymentsCard(slot, depData) {
 }
 
 function _renderMarketplacePreviewsCard(slot, prvData) {
-  const prvAppIn = textInput("", "web-ui");
-  const prvMrIn = numInput("42", { min: "1" });
-  const prvBrIn = textInput("", "feat/checkout-v2");
-  const prvTtlIn = numInput("48", { min: "1", max: "168" });
-  const prvTblSlot = divBox();
+  const [prvAppIn, prvMrIn, prvBrIn, prvTtlIn, prvTblSlot] = [textInput("", "web-ui"), numInput("42", { min: "1" }), textInput("", "feat/checkout-v2"), numInput("48", { min: "1", max: "168" }), divBox()];
   function paintPreviews(rows) {
     prvTblSlot.textContent = "";
-    if (!rows.length) { prvTblSlot.appendChild(cardSub("No active ephemeral MR previews.")); return; }
-    prvTblSlot.appendChild(buildTable(["MR", "App / Branch", "Preview URL (Staff OIDC)", "Expires", "Action"], rows.map((p) => [
+    prvTblSlot.appendChild(rows.length ? buildTable(["MR", "App / Branch", "Preview URL (Staff OIDC)", "Expires", "Action"], rows.map((p) => [
       cellPill(`!${p.mr_number}`), `${p.app_name} · ${p.branch}`, cellMono(p.preview_url), formatDate(p.expires_at),
       btn("Destroy", async () => {
         try { await apiRequest("DELETE", `${scopeBase()}/previews/${encodeURIComponent(p.id)}`); toast(`Destroyed MR !${p.mr_number} preview`, "warn"); paintPreviews((await apiGet(`${scopeBase()}/previews`)).items || []); } catch (e) { toast(e.message, "err"); }
       }, "btn btn-sm btn-danger"),
-    ])));
+    ])) : cardSub("No active ephemeral MR previews."));
   }
   paintPreviews(prvData.items || []);
   slot.appendChild(cardBox(cardHeader("Ephemeral MR Previews (Auto-Expiring)", null, cellPill("Max 168h TTL · Auto-Cleanup", "ok")), formRow(formField("App", prvAppIn), formField("MR #", prvMrIn), formField("Branch", prvBrIn), formField("TTL (hours)", prvTtlIn), fieldEnd(btnSm("+ Launch MR Preview", async () => {
     try {
       await apiRequest("POST", `${scopeBase()}/previews`, { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value), branch: prvBrIn.value.trim(), ttl_hours: Number(prvTtlIn.value) || 48 });
-      toast(`Launched MR !${prvMrIn.value} preview`, "ok");
-      paintPreviews((await apiGet(`${scopeBase()}/previews`)).items || []);
+      toast(`Launched MR !${prvMrIn.value} preview`, "ok"); paintPreviews((await apiGet(`${scopeBase()}/previews`)).items || []);
     } catch (e) { toast(e.message, "err"); }
   }, "btn btn-primary btn-sm"))), prvTblSlot));
   return { prvAppIn, prvMrIn, prvTtlIn };
@@ -1192,9 +1163,7 @@ async function _runAiRagQuery(ragWbQueryIn, pgModelSel, ragWbOut) {
 }
 
 function _renderAiRagWorkbench(slot, pgModelSel) {
-  const ragWbTitleIn = textInput("Document title (e.g. Sovereign Runbook)");
-  const ragWbContentIn = textArea("Paste confidential EU document text to chunk & embed locally...", { rows: "2" });
-  const ragWbQueryIn = textInput("Ask a question grounded in this project's indexed documents...");
+  const [ragWbTitleIn, ragWbContentIn, ragWbQueryIn] = [textInput("Document title (e.g. Sovereign Runbook)"), textArea("Paste confidential EU document text to chunk & embed locally...", { rows: "2" }), textInput("Ask a question grounded in this project's indexed documents...")];
   const [ragWbOut, ragWbDocsSlot] = [divStyled("margin-top:8px"), divStyled("margin-top:10px")];
   const loadRagDocs = () => _loadAiRagDocuments(ragWbDocsSlot);
   slot.appendChild(cardMt(
@@ -1205,13 +1174,10 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
       try {
         const r = await apiRequest("POST", `${scopeBase()}/rag/ingest`, { title: ragWbTitleIn.value.trim(), content: ragWbContentIn.value.trim() });
         toast(`Indexed "${r.document.title}" (${r.document.chunk_count} chunk(s))`, "ok");
-        ragWbTitleIn.value = "";
-        ragWbContentIn.value = "";
-        await loadRagDocs();
+        ragWbTitleIn.value = ""; ragWbContentIn.value = ""; await loadRagDocs();
       } catch (err) { toast(err.message, "err"); }
     })),
-    ragWbDocsSlot,
-    fieldStyled("margin-top:10px", "RAG Question", ragWbQueryIn),
+    ragWbDocsSlot, fieldStyled("margin-top:10px", "RAG Question", ragWbQueryIn),
     el("div", { class: "btn-row" }, btnSm("Query & Synthesize", () => _runAiRagQuery(ragWbQueryIn, pgModelSel, ragWbOut), "btn btn-sm btn-primary")),
     ragWbOut,
   ));

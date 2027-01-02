@@ -112,14 +112,11 @@ function _buildPodContainerRow(c) {
 
 function openLivePodDetailModal(pod) {
   const bodySlot = divText(t("loading"));
-  openModal(`Pod Inspector — ${pod.namespace}/${pod.name}`, bodySlot, [
-    btnSm("Live Logs", () => { closeModal(); openLivePodLogsModal(pod); }),
-    btn(t("close"), closeModal),
-  ]);
+  openModal(`Pod Inspector — ${pod.namespace}/${pod.name}`, bodySlot, [btnSm("Live Logs", () => { closeModal(); openLivePodLogsModal(pod); }), btn(t("close"), closeModal)]);
   apiGet(`/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/detail`).then((d) => {
     bodySlot.textContent = "";
-    bodySlot.appendChild(kpiRow(kpiCard("Phase / QoS", d.phase || "—", d.qosClass || "—"),
-      kpiCard("Node / Pod IP", d.nodeName || "—", d.podIP || "—"),
+    bodySlot.appendChild(kpiRow(
+      kpiCard("Phase / QoS", d.phase || "—", d.qosClass || "—"), kpiCard("Node / Pod IP", d.nodeName || "—", d.podIP || "—"),
       kpiCard("ServiceAccount", d.serviceAccount || "default", formatDate(d.createdAt)),
       kpiCard("Containers", String((d.containers || []).length), `${(d.volumes || []).length} volumes · ${(d.events || []).length} events`),
     ));
@@ -131,9 +128,7 @@ function openLivePodDetailModal(pod) {
       bodySlot.appendChild(buildTable(["Name", "Type", "Reference"], d.volumes.map((v) => [cellMono(v.name), v.kind, cellMono(v.ref || "—")])));
     }
     bodySlot.appendChild(subHeading(`Pod Events (${(d.events || []).length})`, "margin:12px 0 6px"));
-    bodySlot.appendChild((d.events || []).length
-      ? buildTable(["Type", "Reason", "Count", "Message"], d.events.map((ev) => [cellPill(ev.type, ev.type === "Warning" ? "warn" : "info"), ev.reason, String(ev.count), ev.message]))
-      : cardSub("No recent Kubernetes events for this pod."));
+    bodySlot.appendChild((d.events || []).length ? buildTable(["Type", "Reason", "Count", "Message"], d.events.map((ev) => [cellPill(ev.type, ev.type === "Warning" ? "warn" : "info"), ev.reason, String(ev.count), ev.message])) : cardSub("No recent Kubernetes events for this pod."));
   }).catch((e) => { bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); });
 }
 
@@ -379,30 +374,25 @@ const _LIVE_POD_EXEC_PRESETS = [
 ];
 
 function openLivePodExecModal(pod) {
-  const isProd = pod.namespace === "apps" || pod.namespace === "corp";
-  const containers = pod.containers && pod.containers.length ? pod.containers : [""];
-  const cSel = selStyled("max-width:180px", ...containers.map((c) => optEl(c, c || "default")));
-  const cmdIn = textInput("Diagnostic shell command (<=15s)", "id && uname -a");
-  const jitIn = textInput("Required for prod (apps/corp): JIT Grant ID from Dev Studio");
-  const outPre = codeBox("Enter a diagnostic command and click Run Audited Command.", "max-height:360px;overflow:auto");
+  const [isProd, containers] = [pod.namespace === "apps" || pod.namespace === "corp", pod.containers && pod.containers.length ? pod.containers : [""]];
+  const [cSel, cmdIn, jitIn, outPre] = [
+    selStyled("max-width:180px", ...containers.map((c) => optEl(c, c || "default"))),
+    textInput("Diagnostic shell command (<=15s)", "id && uname -a"),
+    textInput("Required for prod (apps/corp): JIT Grant ID from Dev Studio"),
+    codeBox("Enter a diagnostic command and click Run Audited Command.", "max-height:360px;overflow:auto"),
+  ];
   const metaSlot = cardSub(isProd ? "Production pod: requires an active dual-person JIT break-glass grant (Dev Studio -> Audited Pod Shell / JIT)." : "Non-production pod: every command & output SHA-256 is logged in audit_events.", "margin-bottom:8px");
   const runBtn = btnSm("Run Audited Command", async () => {
     outPre.textContent = "Executing inside container via K8s v5 WebSocket…";
     try {
-      const res = await apiRequest("POST", `/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/exec`, {
-        container: cSel.value || null, command: cmdIn.value.trim(), jit_grant_id: jitIn.value.trim() || null,
-      });
+      const res = await apiRequest("POST", `/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/exec`, { container: cSel.value || null, command: cmdIn.value.trim(), jit_grant_id: jitIn.value.trim() || null });
       metaSlot.textContent = `Exit code: ${res.exitCode} · Output SHA-256: ${res.outputSha256} · Audited at ${formatDate(res.executedAt)}`;
       outPre.textContent = [res.stdout, res.stderr ? `\n--- STDERR ---\n${res.stderr}` : ""].join("").trim() || "(no output)";
       toast(`Executed audited command (exit ${res.exitCode})`, res.exitCode === 0 ? "ok" : "warn");
     } catch (e) { outPre.textContent = `Error: ${e.message}`; toast(e.message, "err"); }
   }, "btn btn-sm btn-primary");
-  const presetBar = filterPills("margin-bottom:10px", ..._LIVE_POD_EXEC_PRESETS.map(([lbl, cmd]) => filterPill(lbl, false, () => { cmdIn.value = cmd; cmdIn.focus(); })),
-  );
-  openModal(`Audited Container Exec — ${pod.namespace}/${pod.name}`, divBox(metaSlot, presetBar, formRow(formField("Container", cSel), formField("Shell Command", cmdIn)),
-    isProd ? fieldStyled("margin-bottom:10px", "Prod JIT Grant ID (Dual-Person Approved)", jitIn) : null,
-    outPre,
-  ), [runBtn, btnSm("Copy Output", () => copyText(outPre.textContent || "")), btn(t("close"), closeModal)]);
+  const presetBar = filterPills("margin-bottom:10px", ..._LIVE_POD_EXEC_PRESETS.map(([lbl, cmd]) => filterPill(lbl, false, () => { cmdIn.value = cmd; cmdIn.focus(); })));
+  openModal(`Audited Container Exec — ${pod.namespace}/${pod.name}`, divBox(metaSlot, presetBar, formRow(formField("Container", cSel), formField("Shell Command", cmdIn)), isProd ? fieldStyled("margin-bottom:10px", "Prod JIT Grant ID (Dual-Person Approved)", jitIn) : null, outPre), [runBtn, btnSm("Copy Output", () => copyText(outPre.textContent || "")), btn(t("close"), closeModal)]);
 }
 
 function _openDeploymentRevisionHistoryModal(namespace, deployment) {
@@ -468,19 +458,13 @@ function _paintRolloutWatchBody(bodySlot, namespace, r, stopPoll) {
 function openLiveRolloutWatchModal(namespace, deployment) {
   const bodySlot = cardSub(`Inspecting rollout status for ${namespace}/${deployment}…`);
   let pollTimer = null;
-  function stopPoll() {
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  }
+  const stopPoll = () => { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
   async function refreshRollout() {
     try {
       const r = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollout`);
       _paintRolloutWatchBody(bodySlot, namespace, r, stopPoll);
       if (r.state === "complete" || r.state === "scaled-to-zero") stopPoll();
-    } catch (e) {
-      stopPoll();
-      bodySlot.textContent = "";
-      bodySlot.appendChild(renderActionableError(e));
-    }
+    } catch (e) { stopPoll(); bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); }
   }
   openModal(`Live Rollout Tracker — ${namespace}/${deployment}`, bodySlot, [
     btnSm("Refresh Now", refreshRollout),
@@ -488,8 +472,7 @@ function openLiveRolloutWatchModal(namespace, deployment) {
     btnSm("Env Keys & Diff", () => { stopPoll(); openLiveDeploymentEnvKeysModal(namespace, deployment); }),
     btn(t("close"), closeModal),
   ], stopPoll);
-  refreshRollout();
-  pollTimer = setInterval(refreshRollout, 2500);
+  refreshRollout(); pollTimer = setInterval(refreshRollout, 2500);
 }
 
 function _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, df) {

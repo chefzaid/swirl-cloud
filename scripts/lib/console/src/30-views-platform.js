@@ -211,12 +211,8 @@ function _renderTopologyProjectVpcMap(slot, peerings, pal) {
 }
 
 async function renderTopology(container) {
-  container.appendChild(pageHeader(t("navTopology"), t("topologyDesc"), "topology", [
-    btnSm("+ Private VPC", () => openCreateView("network")),
-    btnSm("+ Launch VM", () => openCreateView("vm"), "btn btn-primary btn-sm"),
-  ]));
-  const slot = divText(t("loading"));
-  container.appendChild(slot);
+  container.appendChild(pageHeader(t("navTopology"), t("topologyDesc"), "topology", [btnSm("+ Private VPC", () => openCreateView("network")), btnSm("+ Launch VM", () => openCreateView("vm"), "btn btn-primary btn-sm")]));
+  const slot = divText(t("loading")); container.appendChild(slot);
   try {
     const [peerData, liveCap, liveNp, liveRt, liveDs, liveSvc, liveGraph] = await Promise.all([
       apiGetOr(`${scopeBase()}/peerings`, { items: [] }), apiGetLive("/v1/live/capacity"),
@@ -463,11 +459,7 @@ function _buildS3WormCard() {
 }
 
 function _renderS3PolicyAndWormCards(buckets) {
-  const defaultBucket = (buckets[0] && buckets[0].name) || `${state.project}-assets`;
-  const polBucketIn = textInput("", defaultBucket);
-  const pubReadCb = checkInput();
-  const expireDaysIn = numInput("90");
-  const polOut = divBox();
+  const [polBucketIn, pubReadCb, expireDaysIn, polOut] = [textInput("", (buckets[0] && buckets[0].name) || `${state.project}-assets`), checkInput(), numInput("90"), divBox()];
   const policyCard = cardBox(
     cardHeader("TLS-Only Bucket Policy & Lifecycle Compiler", null, cellPill("DenyInsecureTransport Enforced", "ok")),
     formRow(formField("Bucket Name", polBucketIn), formField("Auto-Expire Objects After (days)", expireDaysIn)),
@@ -475,11 +467,7 @@ function _renderS3PolicyAndWormCards(buckets) {
     btnSm("Compile Policy & Lifecycle JSON", async () => {
       polOut.textContent = "";
       try {
-        const res = await apiRequest("POST", `${scopeBase()}/buckets/policy`, {
-          bucket_name: polBucketIn.value.trim(),
-          public_read: pubReadCb.checked,
-          lifecycle_rules: [{ id: "expire-old", prefix: "", expiration_days: Number(expireDaysIn.value) || 90, abort_incomplete_multipart_days: 7 }],
-        });
+        const res = await apiRequest("POST", `${scopeBase()}/buckets/policy`, { bucket_name: polBucketIn.value.trim(), public_read: pubReadCb.checked, lifecycle_rules: [{ id: "expire-old", prefix: "", expiration_days: Number(expireDaysIn.value) || 90, abort_incomplete_multipart_days: 7 }] });
         const txt = JSON.stringify({ policy: res.policy, lifecycle: res.lifecycle }, null, 2);
         polOut.appendChild(divStyled("margin-top:10px", btnSm("Copy JSON", () => copyText(txt, "Bucket policy JSON")), codeBox(txt, "margin-top:6px")));
       } catch (e) { polOut.appendChild(renderActionableError(e)); }
@@ -639,23 +627,17 @@ function _renderVmwareMigrationResult(outSlot, res) {
     kpiCard("Swirl Monthly Hosting", formatEur(res.monthly_hosting_eur), "", null, "color:var(--ok)"),
     kpiCard("Blockers / Warnings", `${(res.blockers || []).length} / ${(res.warnings || []).length}`),
   ));
-  if ((res.blockers || []).length || (res.warnings || []).length) {
-    outSlot.appendChild(cardBox(cardHeader("Pre-Migration Audit Findings"),
-      ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), divText(b))),
-      ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, cellStrong("Warning: "), spanText(w))),
-    ));
-  }
-  outSlot.appendChild(cardBox(cardHeader("VM Size Mapping & Fixed Quote"), buildTable(
-    ["VM", "Guest OS", "Source", "Swirl Size", `Hosting ${res.currency || activeCurrency()}/mo`, "Migration Fee"],
-    (res.vms || []).map((v) => [
-      cellStrong(v.name), cellPill(`${v.os_family}: ${v.guest_os}`, v.os_family === "windows" ? "warn" : "info"),
-      `${v.source_vcpus}c / ${Math.round(v.source_memory_mib / 1024)}G / [${v.source_disks_gib.join("+")}G]`,
-      cellMono(v.target_size), formatEur(v.monthly_hosting_eur), formatEur(v.fixed_migration_fee_eur),
-    ]),
-  )));
+  if ((res.blockers || []).length || (res.warnings || []).length) outSlot.appendChild(cardBox(cardHeader("Pre-Migration Audit Findings"),
+    ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), divText(b))),
+    ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, cellStrong("Warning: "), spanText(w))),
+  ));
+  outSlot.appendChild(cardBox(cardHeader("VM Size Mapping & Fixed Quote"), buildTable(["VM", "Guest OS", "Source", "Swirl Size", `Hosting ${res.currency || activeCurrency()}/mo`, "Migration Fee"], (res.vms || []).map((v) => [
+    cellStrong(v.name), cellPill(`${v.os_family}: ${v.guest_os}`, v.os_family === "windows" ? "warn" : "info"),
+    `${v.source_vcpus}c / ${Math.round(v.source_memory_mib / 1024)}G / [${v.source_disks_gib.join("+")}G]`,
+    cellMono(v.target_size), formatEur(v.monthly_hosting_eur), formatEur(v.fixed_migration_fee_eur),
+  ]))));
   outSlot.appendChild(cardBox(cardHeader(`Generated KubeVirt VirtualMachine & CDI DataVolume YAML${res.applied ? ` (${res.applied_count} applied live)` : ""}`, null, pageActions(
-    btnSm("Copy YAML", () => copyText(res.yaml || "", "KubeVirt migration YAML")),
-    btnSm("Download YAML", () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml")),
+    btnSm("Copy YAML", () => copyText(res.yaml || "", "KubeVirt migration YAML")), btnSm("Download YAML", () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml")),
   )), codeBox(res.yaml || "")));
 }
 
@@ -982,28 +964,22 @@ async function _patchLiveConfigMapKey(cmPatchUrl, keySel, value, cmErr, onChange
 }
 
 function _openLiveConfigMapModal(cm, onChanged) {
-  const keySel = el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" });
-  const valIn = textArea("", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
-  const diffPre = codeBox("", "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px");
-  const cmErr = divBox();
+  const [keySel, valIn, diffPre, cmErr] = [
+    el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" }),
+    textArea("", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" }),
+    codeBox("", "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px"), divBox(),
+  ];
   const paintDiff = () => { diffPre.textContent = _formatConfigMapDiffText(cm, keySel.value, valIn.value); };
-  keySel.addEventListener("input", paintDiff);
-  valIn.addEventListener("input", paintDiff);
-  paintDiff();
+  keySel.addEventListener("input", paintDiff); valIn.addEventListener("input", paintDiff); paintDiff();
   const cmPatchUrl = `/v1/live/configmaps/${encodeURIComponent(cm.namespace)}/${encodeURIComponent(cm.name)}`;
   const previewTbl = buildTable(["Key", "Current Value (Click to edit)"], (cm.keys || []).map((k) => [
-    cellMono(k, true),
-    btnSm(String((cm.data && cm.data[k]) || "").slice(0, 60) || "(empty)", () => { keySel.value = k; valIn.value = (cm.data && cm.data[k]) || ""; paintDiff(); }),
+    cellMono(k, true), btnSm(String((cm.data && cm.data[k]) || "").slice(0, 60) || "(empty)", () => { keySel.value = k; valIn.value = (cm.data && cm.data[k]) || ""; paintDiff(); }),
   ]));
   openModal(`Live ConfigMap — ${cm.namespace}/${cm.name}`, divBox(cmErr,
     callout("Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above).", "info", "margin-bottom:10px"),
-    divStyled("max-height:200px;overflow:auto;margin-bottom:10px", previewTbl),
-    formField("Key Name", keySel),
-    formField("New Value", valIn),
-    diffPre,
+    divStyled("max-height:200px;overflow:auto;margin-bottom:10px", previewTbl), formField("Key Name", keySel), formField("New Value", valIn), diffPre,
   ), [
-    btn(t("close"), closeModal),
-    btn("Delete Key", () => _patchLiveConfigMapKey(cmPatchUrl, keySel, null, cmErr, onChanged), "btn btn-sm btn-danger"),
+    btn(t("close"), closeModal), btn("Delete Key", () => _patchLiveConfigMapKey(cmPatchUrl, keySel, null, cmErr, onChanged), "btn btn-sm btn-danger"),
     btn("Save Non-Secret Key Live", () => _patchLiveConfigMapKey(cmPatchUrl, keySel, valIn.value, cmErr, onChanged), "btn btn-primary"),
   ]);
 }
@@ -1034,13 +1010,10 @@ async function _openConfigMapDriftModal() {
   ]);
   try {
     const df = await apiGet("/v1/live/configmaps/diff"); cachedDiff = df;
-    const [sm, fams] = [df.summary || {}, df.families || []];
-    holder.textContent = "";
+    const [sm, fams] = [df.summary || {}, df.families || []]; holder.textContent = "";
     holder.appendChild(kpiRow(
-      kpiCard("ConfigMap Families", String(sm.familiesTotal || 0), `${sm.multiEnvFamilies || 0} multi-env`),
-      kpiCard("Drifted Families", String(sm.driftedFamilies || 0), `${sm.inSyncFamilies || 0} in-sync`),
-      kpiCard("Missing Keys", String(sm.missingKeyCount || 0), "Present in some envs only"),
-      kpiCard("Value Differences", String(sm.valueDiffCount || 0), "Different non-secret values"),
+      kpiCard("ConfigMap Families", String(sm.familiesTotal || 0), `${sm.multiEnvFamilies || 0} multi-env`), kpiCard("Drifted Families", String(sm.driftedFamilies || 0), `${sm.inSyncFamilies || 0} in-sync`),
+      kpiCard("Missing Keys", String(sm.missingKeyCount || 0), "Present in some envs only"), kpiCard("Value Differences", String(sm.valueDiffCount || 0), "Different non-secret values"),
     ));
     holder.appendChild(fams.length ? buildTable(["ConfigMap Family", "Envs", "Status", "Keys / In-Sync", "Key Diffs"], fams.map((f) => [
       cellMono(f.family, true), cellMono((f.environments || []).join(" · ")), cellPill(f.status, f.status === "drift" ? "warn" : (f.status === "in-sync" ? "ok" : "muted")),
@@ -1168,9 +1141,7 @@ function _buildWebhookRowActions(w, onChanged) {
     btnSm("Dry-Run Preview", async () => {
       try {
         const p = await apiRequest("POST", `${whBase}/test`, {});
-        openModal(`Signed Test-Ping Preview: ${w.name}`, codeBox(JSON.stringify(p, null, 2)), [
-          btnSm("Copy JSON", () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload")), btn(t("close"), closeModal),
-        ]);
+        openModal(`Signed Test-Ping Preview: ${w.name}`, codeBox(JSON.stringify(p, null, 2)), [btnSm("Copy JSON", () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload")), btn(t("close"), closeModal)]);
       } catch (e) { toast(e.message, "err"); }
     }),
     btnSm("Send Live POST", async () => {
@@ -1180,8 +1151,7 @@ function _buildWebhookRowActions(w, onChanged) {
         openModal(`Live Webhook Delivery Result: ${w.name}`, codeBox(JSON.stringify(d, null, 2)), [btn(t("close"), closeModal)]);
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-primary"),
-    btnSm("Deliveries", () => _openWebhookDeliveriesModal(w, whBase)),
-    btnSm("Retries", () => _openWebhookRetriesModal(w, whBase)),
+    btnSm("Deliveries", () => _openWebhookDeliveriesModal(w, whBase)), btnSm("Retries", () => _openWebhookRetriesModal(w, whBase)),
     btn(t("delete"), async () => {
       try { await apiRequest("DELETE", whBase); toast(`Deleted webhook ${w.name}`, "warn"); onChanged(); }
       catch (e) { toast(e.message, "err"); }
@@ -1845,16 +1815,13 @@ function _renderDevApiSpecCard(expCard, spec) {
   let domFilter = "all";
   const domDefs = [["all", `All (${entries.length})`], ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`], ["security", "Security / IAM / Vault"], ["compliance", "Compliance / Audit"], ["mutations", "Mutations (POST/PATCH/DEL)"]];
   function paintApi() {
-    domPills.textContent = "";
-    domDefs.forEach(([did, dlbl]) => domPills.appendChild(filterPill(dlbl, domFilter === did, () => { domFilter = did; paintApi(); })));
-    const rows = _filterDevApiEntries(entries, mSel.value, domFilter, qIn.value.trim().toLowerCase());
-    tblSlot.textContent = "";
+    domPills.textContent = ""; domDefs.forEach(([did, dlbl]) => domPills.appendChild(filterPill(dlbl, domFilter === did, () => { domFilter = did; paintApi(); })));
+    const rows = _filterDevApiEntries(entries, mSel.value, domFilter, qIn.value.trim().toLowerCase()); tblSlot.textContent = "";
     tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], _buildDevApiRows(rows)) : cardSub("No matching OpenAPI endpoints."));
   }
   mSel.addEventListener("change", paintApi); qIn.addEventListener("input", paintApi); paintApi();
   expCard.appendChild(cardHeader(`Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)`, "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing.", pageActions(
-    mSel, qIn,
-    btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))),
+    mSel, qIn, btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))),
     btnSm("Download openapi.json", () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json")),
   )));
   expCard.appendChild(domPills); expCard.appendChild(tblSlot);
@@ -1963,29 +1930,21 @@ async function _compileDevCronJob(fields, { isLive, errSlot, outSlot, onApplied 
 
 function _renderDevTabJobs(container, errSlot, outSlot) {
   const fields = {
-    app: textInput("", `${state.project}-web`),
-    ns: selBox(...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x))),
-    name: textInput("", "nightly-cleanup"),
-    sched: textInput("", "0 3 * * *"),
-    tz: textInput("", "Europe/Paris"),
+    app: textInput("", `${state.project}-web`), ns: selBox(...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x))),
+    name: textInput("", "nightly-cleanup"), sched: textInput("", "0 3 * * *"), tz: textInput("", "Europe/Paris"),
     img: textInput("", "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000"),
     cmd: textInput("", "/bin/sh -c 'echo nightly maintenance'"),
   };
-  const isLive = Boolean(state.me && state.me.live_k8s);
-  const liveJobsSlot = divBox();
+  const [isLive, liveJobsSlot] = [Boolean(state.me && state.me.live_k8s), divBox()];
   const loadManagedCronJobs = () => { if (isLive) _loadLiveManagedCronJobs(fields.ns.value, liveJobsSlot, loadManagedCronJobs); };
   fields.ns.onchange = loadManagedCronJobs;
   container.appendChild(cardBox(
-    cardHeader("Hardened Scheduled CronJob + Missed-Run Alert Compiler", null, cellPill(isLive ? "Digest-Pinned · PSS Restricted · Live K3s Apply" : "Digest-Pinned · PSS Restricted", "ok")),
-    errSlot,
+    cardHeader("Hardened Scheduled CronJob + Missed-Run Alert Compiler", null, cellPill(isLive ? "Digest-Pinned · PSS Restricted · Live K3s Apply" : "Digest-Pinned · PSS Restricted", "ok")), errSlot,
     formRow(formField("App Name", fields.app), formField("Live Namespace", fields.ns), formField("Job Name", fields.name), formField("5-Field Cron", fields.sched), formField("IANA Timezone", fields.tz)),
-    fieldStyled("margin-bottom:8px", "Digest-Pinned Image (@sha256:...)", fields.img),
-    fieldStyled("margin-bottom:12px", "Command", fields.cmd),
+    fieldStyled("margin-bottom:8px", "Digest-Pinned Image (@sha256:...)", fields.img), fieldStyled("margin-bottom:12px", "Command", fields.cmd),
     btn("Compile CronJob & PrometheusRule", () => _compileDevCronJob(fields, { isLive, errSlot, outSlot, onApplied: loadManagedCronJobs }), "btn btn-primary"),
   ));
-  container.appendChild(outSlot);
-  container.appendChild(liveJobsSlot);
-  loadManagedCronJobs();
+  container.appendChild(outSlot); container.appendChild(liveJobsSlot); loadManagedCronJobs();
 }
 
 const _DEV_STUDIO_TABS = {
@@ -2054,8 +2013,7 @@ function _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut) {
   }, "btn btn-primary"), btnSm("Apply Live to Console", async () => {
     bErr.textContent = "";
     try {
-      const applied = await apiRequest("PUT", "/partner/branding/apply", readBrandingPayload());
-      applyRuntimeBrandingToDom(applied);
+      const applied = await apiRequest("PUT", "/partner/branding/apply", readBrandingPayload()); applyRuntimeBrandingToDom(applied);
       toast(`Applied live white-label theme: ${applied.brandName}${(applied.keycloak_theme_sync && applied.keycloak_theme_sync.synced) ? " + Keycloak login theme synced" : ""}`, "ok");
     } catch (e) { bErr.appendChild(renderActionableError(e)); }
   }), btn("Reset Default Theme", async () => {

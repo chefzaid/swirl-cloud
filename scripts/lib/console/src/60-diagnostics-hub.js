@@ -1255,28 +1255,16 @@ function _renderConsoleStatusReadinessBanner(holder, rdy) {
 }
 
 function _renderConsoleStatusDetails(holder, apiM, capM) {
-  if (apiM && apiM.available && (apiM.topSlowest || []).length) {
-    holder.appendChild(el("details", { style: "margin-bottom:14px" },
-      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Console API Runtime Profiler (${apiM.routesTracked || 0} routes · uptime ${Math.round((apiM.uptimeSeconds || 0) / 60)}m)` }),
-      divStyled("margin-top:8px", buildTable(["Route", "Reqs", "Errs", "Avg ms", "P95 ms", "Max ms"], (apiM.topSlowest || []).slice(0, 10).map((r) => [
-        cellMonoSm(r.route),
-        String(r.requests),
-        cellPill(r.errors, r.errors > 0 ? "warn" : "ok", true),
-        `${r.avgMs}`,
-        cellMono(`${r.p95Ms}`, true),
-        `${r.maxMs}`,
-      ]))),
-    ));
-  }
-  if (capM && capM.available && capM.permissions) {
-    const perms = Object.entries(capM.permissions);
-    holder.appendChild(divStyled("margin-bottom:12px",
-      cardSub(`Session RBAC Capabilities (${capM.actor || "user"} · role: ${capM.role || "viewer"})`, "font-weight:600;margin-bottom:6px"),
-      divStyled("display:flex;gap:5px;flex-wrap:wrap",
-        ...perms.map(([pk, pv]) => cellPill(`${pv ? "✓" : "×"} ${pk}`, pv ? "ok" : "muted", true)),
-      ),
-    ));
-  }
+  if (apiM && apiM.available && (apiM.topSlowest || []).length) holder.appendChild(el("details", { style: "margin-bottom:14px" },
+    el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Console API Runtime Profiler (${apiM.routesTracked || 0} routes · uptime ${Math.round((apiM.uptimeSeconds || 0) / 60)}m)` }),
+    divStyled("margin-top:8px", buildTable(["Route", "Reqs", "Errs", "Avg ms", "P95 ms", "Max ms"], (apiM.topSlowest || []).slice(0, 10).map((r) => [
+      cellMonoSm(r.route), String(r.requests), cellPill(r.errors, r.errors > 0 ? "warn" : "ok", true), `${r.avgMs}`, cellMono(`${r.p95Ms}`, true), `${r.maxMs}`,
+    ]))),
+  ));
+  if (capM && capM.available && capM.permissions) holder.appendChild(divStyled("margin-bottom:12px",
+    cardSub(`Session RBAC Capabilities (${capM.actor || "user"} · role: ${capM.role || "viewer"})`, "font-weight:600;margin-bottom:6px"),
+    divStyled("display:flex;gap:5px;flex-wrap:wrap", ...Object.entries(capM.permissions).map(([pk, pv]) => cellPill(`${pv ? "✓" : "×"} ${pk}`, pv ? "ok" : "muted", true))),
+  ));
   holder.appendChild(cardSub("Power-User Keyboard Shortcuts", "font-weight:600;margin-bottom:6px"));
   holder.appendChild(buildTable(["Shortcut", "Action"], _CONSOLE_STATUS_SHORTCUTS.map(([k, d]) => [el("kbd", { text: k }), d])));
 }
@@ -1463,30 +1451,20 @@ async function openLiveIncidentTriageModal() {
 }
 
 function _renderAppTimelineBody(holder, appName, res) {
-  const sm = res.summary || {};
-  const items = res.items || [];
+  const [sm, items, pills, tblSlot] = [res.summary || {}, res.items || [], actionRow("margin-bottom:10px;flex-wrap:wrap"), divStyled("max-height:380px;overflow:auto")];
   let catFilter = "";
-  const pills = actionRow("margin-bottom:10px;flex-wrap:wrap");
-  const tblSlot = divStyled("max-height:380px;overflow:auto");
   function paintTl() {
     pills.textContent = "";
-    for (const [k, lbl] of [["", `All (${items.length})`], ["gitops", `GitOps (${sm.gitops || 0})`], ["k8s-event", `K8s Events (${sm.k8sEvents || 0})`], ["audit", `Audit (${sm.audit || 0})`]]) {
-      pills.appendChild(filterPill(lbl, catFilter === k, () => { catFilter = k; paintTl(); }));
-    }
+    [["", `All (${items.length})`], ["gitops", `GitOps (${sm.gitops || 0})`], ["k8s-event", `K8s Events (${sm.k8sEvents || 0})`], ["audit", `Audit (${sm.audit || 0})`]].forEach(([k, lbl]) => pills.appendChild(filterPill(lbl, catFilter === k, () => { catFilter = k; paintTl(); })));
     pills.appendChild(btnSm("Export CSV", () => downloadCsv(`swirl-timeline-${appName}.csv`, ["Timestamp", "Category", "Severity", "Actor", "Title", "Detail"], items.map((x) => [x.timestamp, x.category, x.severity, x.actor, x.title, x.detail]))));
     const rows = items.filter((x) => !catFilter || x.category === catFilter);
     tblSlot.textContent = "";
     tblSlot.appendChild(rows.length ? buildTable(["Timestamp", "Source", "Actor", "Event", "Detail"], rows.map((x) => [
-      formatDate(x.timestamp),
-      cellPill(x.category, x.severity === "warn" ? "warn" : (x.category === "gitops" ? "ok" : "info")),
-      cellMonoMd(x.actor || "—"),
-      cellStrong(x.title),
-      spanText(x.detail || "—", "font-size:12px;color:var(--muted)"),
+      formatDate(x.timestamp), cellPill(x.category, x.severity === "warn" ? "warn" : (x.category === "gitops" ? "ok" : "info")),
+      cellMonoMd(x.actor || "—"), cellStrong(x.title), spanText(x.detail || "—", "font-size:12px;color:var(--muted)"),
     ])) : callout("No timeline events recorded for this filter."));
   }
-  paintTl();
-  holder.appendChild(pills);
-  holder.appendChild(tblSlot);
+  paintTl(); holder.appendChild(pills); holder.appendChild(tblSlot);
 }
 
 async function openLiveAppTimelineModal(appName) {
