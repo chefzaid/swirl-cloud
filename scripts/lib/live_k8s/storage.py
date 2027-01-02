@@ -578,33 +578,22 @@ class StorageMixin:
             return "existing"
 
     def create_ephemeral_preview_namespace(
-        self,
-        app_name: str,
-        mr_number: int,
-        *,
-        ttl_hours: int = 48,
-        actor: str = "developer",
+        self, app_name: str, mr_number: int, *, ttl_hours: int = 48, actor: str = "developer",
     ) -> dict[str, Any]:
-        app = _valid_name(app_name, "app_name")
-        mr = _strict_int(mr_number, "mr_number")
+        app, mr = _valid_name(app_name, "app_name"), _strict_int(mr_number, "mr_number")
         if mr < 1 or mr > 999999:
             raise LiveK8sError(f"Invalid MR number: {mr}", status_code=400)
         ttl = max(1, min(_strict_int(ttl_hours, "ttl_hours"), 168))
         ns_name = _valid_name(f"preview-{app[:36]}-mr-{mr}", "preview_namespace")
         expires = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
         ns_manifest = {
-            "apiVersion": "v1",
-            "kind": "Namespace",
+            "apiVersion": "v1", "kind": "Namespace",
             "metadata": {
                 "name": ns_name,
                 "labels": {
-                    "swirl-cloud.io/managed-by": "cloud-control-plane",
-                    "swirl-cloud.io/ephemeral-preview": "true",
-                    "swirl-cloud.io/preview-app": app[:63],
-                    "swirl-cloud.io/preview-mr": str(mr),
-                    "pod-security.kubernetes.io/enforce": "restricted",
-                    "pod-security.kubernetes.io/audit": "restricted",
+                    "swirl-cloud.io/managed-by": "cloud-control-plane", "swirl-cloud.io/ephemeral-preview": "true",
+                    "swirl-cloud.io/preview-app": app[:63], "swirl-cloud.io/preview-mr": str(mr),
+                    "pod-security.kubernetes.io/enforce": "restricted", "pod-security.kubernetes.io/audit": "restricted",
                     "pod-security.kubernetes.io/warn": "restricted",
                 },
                 "annotations": {
@@ -614,34 +603,19 @@ class StorageMixin:
             },
         }
         action = self._post_if_absent("/api/v1/namespaces", ns_manifest)
-
-        # Enforce hard ResourceQuota & default-deny-ingress inside the preview namespace
-        quota = {
-            "apiVersion": "v1",
-            "kind": "ResourceQuota",
-            "metadata": {"name": "preview-quota", "namespace": ns_name},
+        self._post_if_absent(f"/api/v1/namespaces/{ns_name}/resourcequotas", {
+            "apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "preview-quota", "namespace": ns_name},
             "spec": {"hard": {"pods": "10", "requests.cpu": "2", "requests.memory": "2Gi", "limits.cpu": "4", "limits.memory": "4Gi"}},
-        }
-        self._post_if_absent(f"/api/v1/namespaces/{ns_name}/resourcequotas", quota)
-
-        netpol = {
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "NetworkPolicy",
+        })
+        self._post_if_absent(f"/apis/networking.k8s.io/v1/namespaces/{ns_name}/networkpolicies", {
+            "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
             "metadata": {"name": "default-deny-ingress", "namespace": ns_name},
             "spec": {"podSelector": {}, "policyTypes": ["Ingress"]},
-        }
-        self._post_if_absent(f"/apis/networking.k8s.io/v1/namespaces/{ns_name}/networkpolicies", netpol)
-
+        })
         return {
-            "action": action,
-            "namespace": ns_name,
-            "app": app,
-            "mrNumber": mr,
-            "pssProfile": "restricted",
-            "quotaEnforced": True,
-            "defaultDenyIngress": True,
-            "expiresAt": expires,
-            "createdAt": _utc_now_iso(),
+            "action": action, "namespace": ns_name, "app": app, "mrNumber": mr,
+            "pssProfile": "restricted", "quotaEnforced": True, "defaultDenyIngress": True,
+            "expiresAt": expires, "createdAt": _utc_now_iso(),
         }
 
     def delete_ephemeral_preview_namespace(self, ns_name: str) -> dict[str, Any]:

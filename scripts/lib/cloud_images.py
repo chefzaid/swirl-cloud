@@ -338,33 +338,13 @@ def render_golden_image_manifests(
     registry_prefix="registry.example.com/swirl-vm-images",
     as_of=None,
 ):
-    """Render declarative CDI DataVolume + DataSource manifests for all non-EOL VM images.
-
-    Every DataSource name matches cozystack_driver._k8s_name(image_id) inside
-    ``swirl-vm-images`` so KubeVirt VirtualMachine.spec.dataVolumeTemplates
-    clones directly from digest-pinned, checksum-verified golden disks.
-    """
+    """Render declarative CDI DataVolume + DataSource manifests for all non-EOL VM images."""
     ns, reg, sc = _validate_golden_image_render_args(arch, namespace, registry_prefix, storage_class)
-
     today = date.fromisoformat(as_of) if isinstance(as_of, str) else (as_of or date.today())
     images = load_and_validate_images(catalog_path)
-    base_labels = {
-        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
-        "swirl-cloud.io/component": "vm-golden-images",
-    }
-    docs = [{
-        "apiVersion": "v1",
-        "kind": "Namespace",
-        "metadata": {
-            "name": ns,
-            "labels": {
-                **base_labels,
-                "pod-security.kubernetes.io/enforce": "restricted",
-                "pod-security.kubernetes.io/warn": "restricted",
-                "pod-security.kubernetes.io/audit": "restricted",
-            },
-        },
-    }]
+    base_labels = {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane", "swirl-cloud.io/component": "vm-golden-images"}
+    pss = {"pod-security.kubernetes.io/enforce": "restricted", "pod-security.kubernetes.io/warn": "restricted", "pod-security.kubernetes.io/audit": "restricted"}
+    docs = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns, "labels": {**base_labels, **pss}}}]
     skipped_eol, included = [], []
     for iid in sorted(images):
         entry = images[iid]
@@ -377,22 +357,13 @@ def render_golden_image_manifests(
         dv_doc, ds_doc, summary = _build_golden_image_docs(iid, entry, arch, arch_meta, ns, reg, sc, base_labels)
         docs.extend([dv_doc, ds_doc])
         included.append(summary)
-
     if not included:
         raise VmImageError(f"No non-EOL VM images available for arch {arch!r} as of {today.isoformat()}")
-
     yaml_text = "\n---\n".join(
         (yaml.safe_dump(d, sort_keys=True) if yaml is not None else json.dumps(d, indent=2, sort_keys=True) + "\n")
         for d in docs
     )
     return {
-        "namespace": ns,
-        "arch": arch,
-        "storageClass": sc,
-        "registryPrefix": reg,
-        "images": included,
-        "skippedEol": skipped_eol,
-        "count": len(docs),
-        "manifests": docs,
-        "yaml": yaml_text,
+        "namespace": ns, "arch": arch, "storageClass": sc, "registryPrefix": reg,
+        "images": included, "skippedEol": skipped_eol, "count": len(docs), "manifests": docs, "yaml": yaml_text,
     }

@@ -231,67 +231,53 @@ class GovernanceMixin:
             hosts.append(h)
         return hosts
 
+    def _plan_host_evacuation(self, host_id, default_arch):
+        all_hosts = [dict(h) for h in self.conn.execute("SELECT * FROM hosts ORDER BY name ASC").fetchall()]
+        usage = self._host_usage_map()
+        to_move = self.conn.execute(
+            "SELECT * FROM resources WHERE host_id=? AND deleted_at IS NULL ORDER BY created_at ASC", (host_id,),
+        ).fetchall()
+        migrations = []
+        for res_row in to_move:
+            res = self._row_to_resource(res_row)
+            demand = cloud_placement.effective_demand(res["kind"], self._size_entry(res["kind"], res["size"]), res["spec"])
+            target = cloud_placement.select_host(
+                all_hosts, usage, region=res["region"], arch=res["spec"].get("arch", default_arch),
+                demand=demand, exclude_host_ids={host_id},
+            )
+            acc = usage.setdefault(target["id"], {"vcpu": 0.0, "memory_mib": 0, "disk_gib": 0, "gpus": 0})
+            acc["vcpu"] = round(acc["vcpu"] + demand["vcpu"], 4)
+            acc["memory_mib"] += demand["memory_mib"]
+            acc["disk_gib"] += demand["disk_gib"]
+            acc["gpus"] += demand["gpus"]
+            migrations.append((res, target["id"]))
+        return migrations
+
     def drain_host(self, host_id, *, actor="system", role="admin", allowed_actions=None, now=None):
         """Enter maintenance mode and evacuate active resources onto ready peer hosts in the same region."""
-        self._enforce(actor, role, "host.drain", "platform", "platform", resource_id=host_id,
-                      allowed_actions=allowed_actions, now=now)
+        self._enforce(actor, role, "host.drain", "platform", "platform", resource_id=host_id, allowed_actions=allowed_actions, now=now)
         row = self.conn.execute("SELECT * FROM hosts WHERE id=?", (host_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"Host {host_id!r} not found")
         if row["status"] == "retired":
             raise ControlPlaneError(f"Host {host_id!r} is already retired")
         ts = iso(now)
-
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            cur = self.conn.execute(
-                "UPDATE hosts SET status='maintenance', updated_at=? WHERE id=? AND status != 'retired'",
-                (ts, host_id),
-            )
+            cur = self.conn.execute("UPDATE hosts SET status='maintenance', updated_at=? WHERE id=? AND status != 'retired'", (ts, host_id))
             if cur.rowcount != 1:
                 raise ControlPlaneError(f"Host {host_id!r} is already retired")
-            all_hosts = [dict(h) for h in self.conn.execute("SELECT * FROM hosts ORDER BY name ASC").fetchall()]
-            usage = self._host_usage_map()
-            to_move = self.conn.execute(
-                "SELECT * FROM resources WHERE host_id=? AND deleted_at IS NULL ORDER BY created_at ASC",
-                (host_id,),
-            ).fetchall()
-            migrations = []
-            for res_row in to_move:
-                res = self._row_to_resource(res_row)
-                size_entry = self._size_entry(res["kind"], res["size"])
-                demand = cloud_placement.effective_demand(res["kind"], size_entry, res["spec"])
-                arch = res["spec"].get("arch", row["arch"])
-                target = cloud_placement.select_host(
-                    all_hosts, usage, region=res["region"], arch=arch, demand=demand,
-                    exclude_host_ids={host_id},
-                )
-                acc = usage.setdefault(target["id"], {"vcpu": 0.0, "memory_mib": 0, "disk_gib": 0, "gpus": 0})
-                acc["vcpu"] = round(acc["vcpu"] + demand["vcpu"], 4)
-                acc["memory_mib"] += demand["memory_mib"]
-                acc["disk_gib"] += demand["disk_gib"]
-                acc["gpus"] += demand["gpus"]
-                migrations.append((res, target["id"]))
-
             plan = []
-            for res, target_host_id in migrations:
-                self.conn.execute(
-                    "UPDATE resources SET host_id=?, updated_at=? WHERE id=?",
-                    (target_host_id, ts, res["id"]),
-                )
+            for res, target_host_id in self._plan_host_evacuation(host_id, row["arch"]):
+                self.conn.execute("UPDATE resources SET host_id=?, updated_at=? WHERE id=?", (target_host_id, ts, res["id"]))
                 job_id = new_id("job")
                 self.conn.execute(
-                    """INSERT INTO durable_jobs
-                       (id, resource_id, operation, step_index, steps_json, status,
-                        lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                        last_error, created_at, updated_at)
-                       VALUES (?, ?, 'migrate', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                    "INSERT INTO durable_jobs (id, resource_id, operation, step_index, steps_json, status, lease_owner, lease_expires_at, attempts, max_attempts, next_run_at, last_error, created_at, updated_at) "
+                    "VALUES (?, ?, 'migrate', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)",
                     (job_id, res["id"], json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
                 )
                 plan.append({"resource_id": res["id"], "from_host": host_id, "to_host": target_host_id, "job_id": job_id})
-            self._record_audit(actor, role, "host.drain", "platform", "platform", host_id,
-                               {"status": row["status"]}, {"status": "maintenance", "migrations": plan},
-                               "allowed", "host drained", now)
+            self._record_audit(actor, role, "host.drain", "platform", "platform", host_id, {"status": row["status"]}, {"status": "maintenance", "migrations": plan}, "allowed", "host drained", now)
             self.conn.execute("COMMIT")
             return {"host_id": host_id, "status": "maintenance", "migrations": plan}
         except Exception:

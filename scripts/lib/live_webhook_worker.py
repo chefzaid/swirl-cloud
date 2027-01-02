@@ -186,54 +186,34 @@ def deliver_webhook_now(
 ) -> dict[str, Any]:
     """Dispatch a single signed outbound webhook HTTP POST and log the real attempt."""
     ensure_delivery_schema(plane)
-    if (
-        not isinstance(event, str)
-        or not event.strip()
-        or any(ch.isspace() or ord(ch) < 32 for ch in event)
-    ):
+    if not isinstance(event, str) or not event.strip() or any(ch.isspace() or ord(ch) < 32 for ch in event):
         raise deployment_webhooks.WebhookError(f"Invalid webhook event name {event!r}")
     if not isinstance(skip_ssrf_for_test, bool):
         raise deployment_webhooks.WebhookError("skip_ssrf_for_test must be a boolean")
     if skip_ssrf_for_test is not True:
         cv.validate_https_url_no_ssrf(url, label="Webhook URL", error_cls=deployment_webhooks.WebhookError)
-
-    delivery_id = f"dlv-{uuid.uuid4().hex[:12]}"
-    ts = cv.utc_now_iso()
-    body_obj = {**payload, "delivery_id": delivery_id, "event": event, "timestamp": ts}
-    body_bytes = cv.canonical_json(body_obj).encode("utf-8")
+    delivery_id, ts = f"dlv-{uuid.uuid4().hex[:12]}", cv.utc_now_iso()
+    body_bytes = cv.canonical_json({**payload, "delivery_id": delivery_id, "event": event, "timestamp": ts}).encode("utf-8")
     sig = deployment_webhooks.sign_payload(body_bytes, signing_secret)
     headers = {
-        "Content-Type": "application/json",
-        "User-Agent": "SwirlCloud-Webhook/1.0",
-        "X-Swirl-Event": event,
-        "X-Swirl-Delivery": delivery_id,
-        "X-Swirl-Timestamp": ts,
-        "X-Swirl-Signature-256": sig,
+        "Content-Type": "application/json", "User-Agent": "SwirlCloud-Webhook/1.0",
+        "X-Swirl-Event": event, "X-Swirl-Delivery": delivery_id,
+        "X-Swirl-Timestamp": ts, "X-Swirl-Signature-256": sig,
     }
-
     started = time.monotonic()
     http_status, ok, err_msg = _send_webhook_http(
         url, body_bytes, headers, timeout=timeout, transport=transport, skip_ssrf_for_test=skip_ssrf_for_test,
     )
     duration_ms = int((time.monotonic() - started) * 1000)
     queued_retry_id = _record_delivery_and_retry(
-        plane,
-        delivery_id=delivery_id, webhook_id=webhook_id, org_id=org_id, project_id=project_id,
+        plane, delivery_id=delivery_id, webhook_id=webhook_id, org_id=org_id, project_id=project_id,
         event=event, url=url, signing_secret=signing_secret, payload=payload,
         http_status=http_status, ok=ok, duration_ms=duration_ms, err_msg=err_msg, actor=actor, ts=ts,
     )
     return {
-        "delivery_id": delivery_id,
-        "webhook_id": webhook_id,
-        "event": event,
-        "url": url,
-        "http_status": http_status,
-        "ok": ok,
-        "duration_ms": duration_ms,
-        "error": err_msg,
-        "signature_header": sig,
-        "retry_queued_id": queued_retry_id,
-        "created_at": ts,
+        "delivery_id": delivery_id, "webhook_id": webhook_id, "event": event, "url": url,
+        "http_status": http_status, "ok": ok, "duration_ms": duration_ms, "error": err_msg,
+        "signature_header": sig, "retry_queued_id": queued_retry_id, "created_at": ts,
     }
 
 

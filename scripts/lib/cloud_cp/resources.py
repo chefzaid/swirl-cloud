@@ -604,47 +604,40 @@ class ResourcesMixin:
             now=now,
         )
 
+    def _spawn_standalone_pg_replica(self, src, source_pg_id, *, name, size, actor, role, tag_scope, allowed_actions, now):
+        replica_spec = {
+            "replicaOf": cozystack_driver._k8s_name(source_pg_id),
+            "extensions": list(src["spec"].get("extensions") or []),
+            "pgVersion": src["spec"].get("pgVersion", "18"),
+        }
+        if src["spec"].get("imageName"):
+            replica_spec["imageName"] = src["spec"]["imageName"]
+        return self.create_resource(
+            org_id=src["org_id"], project_id=src["project_id"], kind="postgres",
+            name=str(name or f"{src['name']}-replica").strip(), size=size or src["size"], region=src["region"],
+            spec=replica_spec, tags={"replica_of": source_pg_id}, actor=actor, role=role,
+            tag_scope=tag_scope, allowed_actions=allowed_actions, now=now,
+        )
+
     def scale_postgres_replicas(self, source_pg_id, *, count=None, standalone=False, name=None, size=None,
                                 actor="system", role="developer", tag_scope=None, allowed_actions=None, now=None):
         """Scale in-cluster CNPG read replicas (+ ro Pooler) or spawn a standalone streaming replica cluster."""
-        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='postgres' AND deleted_at IS NULL",
-                                (source_pg_id,)).fetchone()
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='postgres' AND deleted_at IS NULL", (source_pg_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"PostgreSQL cluster {source_pg_id!r} not found")
         src = self._row_to_resource(row)
         if standalone:
-            replica_name = str(name or f"{src['name']}-replica").strip()
-            replica_spec = {
-                "replicaOf": cozystack_driver._k8s_name(source_pg_id),
-                "extensions": list(src["spec"].get("extensions") or []),
-                "pgVersion": src["spec"].get("pgVersion", "18"),
-            }
-            if src["spec"].get("imageName"):
-                replica_spec["imageName"] = src["spec"]["imageName"]
-            return self.create_resource(
-                org_id=src["org_id"],
-                project_id=src["project_id"],
-                kind="postgres",
-                name=replica_name,
-                size=size or src["size"],
-                region=src["region"],
-                spec=replica_spec,
-                tags={"replica_of": source_pg_id},
-                actor=actor,
-                role=role,
-                tag_scope=tag_scope,
-                allowed_actions=allowed_actions,
-                now=now,
+            return self._spawn_standalone_pg_replica(
+                src, source_pg_id, name=name, size=size, actor=actor, role=role,
+                tag_scope=tag_scope, allowed_actions=allowed_actions, now=now,
             )
         if isinstance(count, bool) or not isinstance(count, int) or not (0 <= count <= 5):
             raise ControlPlaneError(f"read replica count must be an integer 0..5, got {count!r}")
         self._enforce(actor, role, "resource.update", src["org_id"], src["project_id"],
                       resource_id=source_pg_id, tags=src["tags"], tag_scope=tag_scope,
                       allowed_actions=allowed_actions, now=now)
-        ts = iso(now)
-        new_spec = dict(src["spec"])
-        new_spec["readReplicas"] = count
-        job_id = new_id("job")
+        ts, job_id = iso(now), new_id("job")
+        new_spec = {**src["spec"], "readReplicas": count}
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self.conn.execute(
@@ -652,19 +645,12 @@ class ResourcesMixin:
                 (json.dumps(new_spec, sort_keys=True), ts, source_pg_id),
             )
             self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, 'scale_replicas', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                "INSERT INTO durable_jobs (id, resource_id, operation, step_index, steps_json, status, lease_owner, lease_expires_at, attempts, max_attempts, next_run_at, last_error, created_at, updated_at) "
+                "VALUES (?, ?, 'scale_replicas', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)",
                 (job_id, source_pg_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
             )
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (source_pg_id,)).fetchone())
-            self._record_audit(
-                actor, role, "resource.update", src["org_id"], src["project_id"],
-                source_pg_id, src, after, "allowed",
-                f"scaled postgres readReplicas -> {count}", now,
-            )
+            self._record_audit(actor, role, "resource.update", src["org_id"], src["project_id"], source_pg_id, src, after, "allowed", f"scaled postgres readReplicas -> {count}", now)
             self.conn.execute("COMMIT")
             return after, {"id": job_id, "status": "queued", "readReplicas": count}
         except Exception:

@@ -124,6 +124,25 @@ def _build_scheduled_job_alert_rule(
     }
 
 
+def _validate_scheduled_job_params(
+    namespace: str, timezone_name: str, concurrency_policy: str, active_deadline_seconds: int, max_missed_hours: int,
+) -> str:
+    if namespace in RESERVED_NAMESPACES:
+        raise AppJobError(f"Scheduled jobs cannot target reserved platform namespace {namespace!r}")
+    clean_tz = str(timezone_name or "").strip()
+    try:
+        ZoneInfo(clean_tz)
+    except Exception as exc:
+        raise AppJobError(f"Unknown IANA timezone {timezone_name!r}: {exc}") from exc
+    if concurrency_policy not in CONCURRENCY_POLICIES:
+        raise AppJobError(f"Invalid concurrency_policy {concurrency_policy!r}")
+    if isinstance(active_deadline_seconds, bool) or not (30 <= int(active_deadline_seconds) <= 86400):
+        raise AppJobError("active_deadline_seconds must be in 30..86400")
+    if isinstance(max_missed_hours, bool) or not (1 <= int(max_missed_hours) <= 720):
+        raise AppJobError("max_missed_hours must be in 1..720")
+    return clean_tz
+
+
 def compile_scheduled_job(
     *,
     app_name: str,
@@ -139,32 +158,13 @@ def compile_scheduled_job(
     max_missed_hours: int = 26,
 ) -> list[dict]:
     """Compile a hardened CronJob and its missed/failed-run PrometheusRule."""
-    app_name = _slug(app_name, "app_name")
-    namespace = _slug(namespace, "namespace")
-    if namespace in RESERVED_NAMESPACES:
-        raise AppJobError(f"Scheduled jobs cannot target reserved platform namespace {namespace!r}")
-    job_name = _slug(job_name, "job_name")
+    app_name, namespace, job_name = _slug(app_name, "app_name"), _slug(namespace, "namespace"), _slug(job_name, "job_name")
     cron = _validate_cron(schedule)
-    clean_tz = str(timezone_name or "").strip()
-    try:
-        ZoneInfo(clean_tz)
-    except Exception as exc:
-        raise AppJobError(f"Unknown IANA timezone {timezone_name!r}: {exc}") from exc
-    if concurrency_policy not in CONCURRENCY_POLICIES:
-        raise AppJobError(f"Invalid concurrency_policy {concurrency_policy!r}")
-    if isinstance(active_deadline_seconds, bool) or not (30 <= int(active_deadline_seconds) <= 86400):
-        raise AppJobError("active_deadline_seconds must be in 30..86400")
-    if isinstance(max_missed_hours, bool) or not (1 <= int(max_missed_hours) <= 720):
-        raise AppJobError("max_missed_hours must be in 1..720")
-
+    clean_tz = _validate_scheduled_job_params(namespace, timezone_name, concurrency_policy, active_deadline_seconds, max_missed_hours)
     full_name = f"{app_name}-{job_name}"
     if len(full_name) > 52:
         raise AppJobError(f"Combined CronJob name {full_name!r} exceeds Kubernetes 52-character limit")
-    labels = {
-        "app.kubernetes.io/name": app_name,
-        "app.kubernetes.io/component": "scheduled-job",
-        "swirl-cloud.io/job": job_name,
-    }
+    labels = {"app.kubernetes.io/name": app_name, "app.kubernetes.io/component": "scheduled-job", "swirl-cloud.io/job": job_name}
     cronjob = {
         "apiVersion": "batch/v1",
         "kind": "CronJob",
@@ -181,16 +181,13 @@ def compile_scheduled_job(
                     "backoffLimit": 1,
                     "template": {
                         "metadata": {"labels": labels},
-                        "spec": _hardened_pod_spec(
-                            name=job_name, image=image, command=command, secret_name=secret_name
-                        ),
+                        "spec": _hardened_pod_spec(name=job_name, image=image, command=command, secret_name=secret_name),
                     },
                 }
             },
         },
     }
-    alert_rule = _build_scheduled_job_alert_rule(app_name, namespace, full_name, labels, max_missed_hours)
-    return [cronjob, alert_rule]
+    return [cronjob, _build_scheduled_job_alert_rule(app_name, namespace, full_name, labels, max_missed_hours)]
 
 
 def compile_lifecycle_job(
