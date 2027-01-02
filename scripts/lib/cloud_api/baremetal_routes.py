@@ -296,6 +296,13 @@ def _fleet_advisor_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) ->
             max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
             limit=_qs_int(qs, "limit") or 25,
         ),
+        "budget-forecast": lambda: eu_baremetal.build_budget_forecast(
+            ctx.plane,
+            months=_qs_int(qs, "months") or 24,
+            growth_nodes_per_quarter=_qs_int(qs, "growth_per_quarter") if "growth_per_quarter" in qs else 1,
+            vat_pct=_qs_opt_float(qs, "vat_pct") if "vat_pct" in qs else 20.0,
+            avg_growth_node_eur=_qs_opt_float(qs, "avg_node_eur") or 89.0,
+        ),
     }
 
 

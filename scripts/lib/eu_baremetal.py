@@ -2653,3 +2653,64 @@ def simulate_dr_failover(
         "recoverySteps": _build_dr_recovery_steps(sc, tgt, failed, surviving, quorum_ok),
         "drillSha256": sha256_canonical_json({"sc": sc, "tgt": tgt, "failed": [s["hostname"] for s in failed], "verdict": verdict}),
     }
+
+
+def _forecast_month_point(
+    month_idx: int,
+    base_nodes: int,
+    base_mo_eur: float,
+    growth_per_q: int,
+    growth_node_eur: float,
+    vat_mult: float,
+) -> dict[str, Any]:
+    quarters_added = (month_idx - 1) // 3
+    added_this_month = growth_per_q if (month_idx > 1 and (month_idx - 1) % 3 == 0) else 0
+    nodes = base_nodes + quarters_added * growth_per_q
+    net_eur = round(base_mo_eur + quarters_added * growth_per_q * growth_node_eur, 2)
+    setup_eur = round(added_this_month * 19.0, 2)
+    subtotal = round(net_eur + setup_eur, 2)
+    gross_eur = round(subtotal * vat_mult, 2)
+    hyper_eur = round(net_eur * 3.15, 2)
+    return {
+        "month": month_idx, "nodes": nodes, "addedNodes": added_this_month,
+        "netMonthlyEur": net_eur, "setupFeesEur": setup_eur,
+        "grossWithVatEur": gross_eur, "hyperscalerEquivNetEur": hyper_eur,
+        "monthlySavingsNetEur": round(hyper_eur - subtotal, 2),
+    }
+
+
+def build_budget_forecast(
+    plane: cp.CloudControlPlane,
+    *,
+    months: int = 24,
+    growth_nodes_per_quarter: int = 1,
+    vat_pct: float = 20.0,
+    avg_growth_node_eur: float = 89.0,
+) -> dict[str, Any]:
+    """Project 6-60m multi-hoster EU dedicated server spend, VAT, setup fees & hyperscaler savings."""
+    ensure_baremetal_schema(plane)
+    horizon = max(6, min(60, int(months or 24)))
+    growth_q = max(0, min(10, int(growth_nodes_per_quarter if growth_nodes_per_quarter is not None else 1)))
+    vat = max(0.0, min(27.0, float(vat_pct if vat_pct is not None else 20.0)))
+    node_eur = max(25.0, min(5000.0, float(avg_growth_node_eur or 89.0)))
+    active = list_servers(plane, include_decommissioned=False)
+    base_nodes = len(active) if active else 3
+    base_mo = round(sum(float(s.get("monthly_eur") or 0.0) for s in active), 2) if active else round(3 * node_eur, 2)
+    vat_mult = 1.0 + vat / 100.0
+    schedule = [_forecast_month_point(m, base_nodes, base_mo, growth_q, node_eur, vat_mult) for m in range(1, horizon + 1)]
+    tot_net = round(sum(p["netMonthlyEur"] + p["setupFeesEur"] for p in schedule), 2)
+    tot_gross = round(sum(p["grossWithVatEur"] for p in schedule), 2)
+    tot_hyper = round(sum(p["hyperscalerEquivNetEur"] for p in schedule), 2)
+    tot_save = round(tot_hyper - tot_net, 2)
+    return {
+        "mode": ("active-fleet", "reference-3-node-fleet")[not active],
+        "horizonMonths": horizon, "growthNodesPerQuarter": growth_q,
+        "vatPct": vat, "avgGrowthNodeEur": node_eur,
+        "startingNodes": base_nodes, "endingNodes": schedule[-1]["nodes"],
+        "startingMonthlyNetEur": base_mo, "endingMonthlyNetEur": schedule[-1]["netMonthlyEur"],
+        "totalNetEur": tot_net, "totalGrossWithVatEur": tot_gross,
+        "totalHyperscalerEquivNetEur": tot_hyper, "totalNetSavingsEur": tot_save,
+        "savingsPct": round(tot_save * 100.0 / max(1.0, tot_hyper), 1),
+        "schedule": schedule,
+        "forecastSha256": sha256_canonical_json({"h": horizon, "g": growth_q, "vat": vat, "net": tot_net, "end": schedule[-1]["nodes"]}),
+    }
