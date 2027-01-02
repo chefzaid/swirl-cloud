@@ -75,19 +75,7 @@ class ResourcesMixin:
         elif kind == "postgres":
             cls._validate_pg_extensions(spec.get("extensions"))
 
-    def _enforce_order_quotas_and_approvals(self, org_id, project_id, footprint, monthly_eur, actor, approval_id):
-        quota = self.get_quota(org_id, project_id)
-        for key in QUOTA_KEYS:
-            if quota["used"][key] + footprint[key] > quota["limits"][key]:
-                raise QuotaExceededError(
-                    f"Quota exceeded for {key}: used={quota['used'][key]} + requested={footprint[key]} "
-                    f"> limit={quota['limits'][key]}"
-                )
-        if quota["used"]["monthly_eur"] + monthly_eur > quota["limits"]["monthly_ceiling_eur"]:
-            raise QuotaExceededError(
-                f"Monthly spending ceiling exceeded: used={quota['used']['monthly_eur']:.2f} + "
-                f"requested={monthly_eur:.2f} > ceiling={quota['limits']['monthly_ceiling_eur']:.2f} EUR"
-            )
+    def _enforce_org_order_policy(self, org_id, project_id, monthly_eur, actor, approval_id):
         org_pol = self.get_org_order_policy(org_id)
         if org_pol["monthly_ceiling_eur"] is not None:
             if org_pol["org_monthly_eur_used"] + monthly_eur > org_pol["monthly_ceiling_eur"]:
@@ -107,6 +95,21 @@ class ResourcesMixin:
             ).fetchone()
             if appr is None:
                 raise ApprovalRequiredError(f"Invalid or unapproved approval_id {approval_id!r}")
+
+    def _enforce_order_quotas_and_approvals(self, org_id, project_id, footprint, monthly_eur, actor, approval_id):
+        quota = self.get_quota(org_id, project_id)
+        for key in QUOTA_KEYS:
+            if quota["used"][key] + footprint[key] > quota["limits"][key]:
+                raise QuotaExceededError(
+                    f"Quota exceeded for {key}: used={quota['used'][key]} + requested={footprint[key]} "
+                    f"> limit={quota['limits'][key]}"
+                )
+        if quota["used"]["monthly_eur"] + monthly_eur > quota["limits"]["monthly_ceiling_eur"]:
+            raise QuotaExceededError(
+                f"Monthly spending ceiling exceeded: used={quota['used']['monthly_eur']:.2f} + "
+                f"requested={monthly_eur:.2f} > ceiling={quota['limits']['monthly_ceiling_eur']:.2f} EUR"
+            )
+        self._enforce_org_order_policy(org_id, project_id, monthly_eur, actor, approval_id)
 
     def _select_resource_host(self, org_id, project_id, kind, region, size_entry, spec, tags):
         demand = cloud_placement.effective_demand(kind, size_entry, spec)
@@ -663,17 +666,8 @@ class ResourcesMixin:
             self.conn.execute("ROLLBACK")
             raise
 
-    def upgrade_postgres_major(self, source_pg_id, *, target_version, image_name=None, dry_run=False,
-                               actor="system", role="developer", tag_scope=None, allowed_actions=None, now=None):
-        """Preflight and trigger a CloudNativePG major PostgreSQL version upgrade (16 -> 17 -> 18)."""
-        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='postgres' AND deleted_at IS NULL",
-                                (source_pg_id,)).fetchone()
-        if row is None:
-            raise NotFoundError(f"PostgreSQL cluster {source_pg_id!r} not found")
-        src = self._row_to_resource(row)
-        self._enforce(actor, role, "resource.update", src["org_id"], src["project_id"],
-                      resource_id=source_pg_id, tags=src["tags"], tag_scope=tag_scope,
-                      allowed_actions=allowed_actions, now=now)
+    @staticmethod
+    def _validate_pg_major_upgrade(src, target_version, image_name):
         supported = ("16", "17", "18")
         target = str(target_version or "").strip()
         if target not in supported:
@@ -693,6 +687,20 @@ class ResourcesMixin:
         resolved_image = str(image_name or cozystack_driver.DEFAULT_CNPG_POSTGRES_IMAGE).strip()
         if not cozystack_driver.DIGEST_IMAGE_RE.fullmatch(resolved_image):
             raise ControlPlaneError(f"Upgrade image_name must be pinned by @sha256 digest: {resolved_image!r}")
+        return current, target, resolved_image
+
+    def upgrade_postgres_major(self, source_pg_id, *, target_version, image_name=None, dry_run=False,
+                               actor="system", role="developer", tag_scope=None, allowed_actions=None, now=None):
+        """Preflight and trigger a CloudNativePG major PostgreSQL version upgrade (16 -> 17 -> 18)."""
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='postgres' AND deleted_at IS NULL",
+                                (source_pg_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"PostgreSQL cluster {source_pg_id!r} not found")
+        src = self._row_to_resource(row)
+        self._enforce(actor, role, "resource.update", src["org_id"], src["project_id"],
+                      resource_id=source_pg_id, tags=src["tags"], tag_scope=tag_scope,
+                      allowed_actions=allowed_actions, now=now)
+        current, target, resolved_image = self._validate_pg_major_upgrade(src, target_version, image_name)
         size_entry = self._size_entry("postgres", src["size"])
         preflight = {
             "resourceId": source_pg_id,
@@ -850,9 +858,8 @@ class ResourcesMixin:
             now=now,
         )
 
-    def request_peering(self, source_network_id, target_network_id, *, endpoint_resource_id=None,
-                        endpoint_port=None, actor="system", role="developer", now=None):
-        """Request VPC peering or a private service endpoint between two project networks (dual-owner approval)."""
+    def _validate_peering_request(self, source_network_id, target_network_id, endpoint_resource_id,
+                                  endpoint_port, actor, role, now):
         src = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='network' AND deleted_at IS NULL",
                                 (source_network_id,)).fetchone()
         dst = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='network' AND deleted_at IS NULL",
@@ -861,15 +868,22 @@ class ResourcesMixin:
             raise NotFoundError("Both source and target networks must exist")
         if source_network_id == target_network_id:
             raise ControlPlaneError("Cannot peer a network with itself")
-        if endpoint_port is not None:
-            if isinstance(endpoint_port, bool) or not isinstance(endpoint_port, int) or not (1 <= endpoint_port <= 65535):
-                raise ControlPlaneError("endpoint_port must be an integer between 1 and 65535")
+        if endpoint_port is not None and (isinstance(endpoint_port, bool) or not isinstance(endpoint_port, int) or not (1 <= endpoint_port <= 65535)):
+            raise ControlPlaneError("endpoint_port must be an integer between 1 and 65535")
         self._enforce(actor, role, "peering.request", src["org_id"], src["project_id"], now=now)
         if endpoint_resource_id:
             ep = self.conn.execute("SELECT * FROM resources WHERE id=? AND deleted_at IS NULL",
                                    (endpoint_resource_id,)).fetchone()
             if ep is None or ep["org_id"] != dst["org_id"] or ep["project_id"] != dst["project_id"]:
                 raise ControlPlaneError("Private endpoint resource must belong to the target network's project")
+        return src, dst
+
+    def request_peering(self, source_network_id, target_network_id, *, endpoint_resource_id=None,
+                        endpoint_port=None, actor="system", role="developer", now=None):
+        """Request VPC peering or a private service endpoint between two project networks (dual-owner approval)."""
+        src, dst = self._validate_peering_request(
+            source_network_id, target_network_id, endpoint_resource_id, endpoint_port, actor, role, now,
+        )
         ts = iso(now)
         peer_id = new_id("peer")
         self.conn.execute("BEGIN IMMEDIATE")
@@ -1012,6 +1026,14 @@ class ResourcesMixin:
         res = self._row_to_resource(row)
         return cozystack_driver.render_manifests(res, self._size_entry(res["kind"], res["size"]))
 
+    def _validate_attached_volumes(self, resource, volume_ids):
+        for vol_id in volume_ids:
+            vol = self.conn.execute("SELECT * FROM resources WHERE id=? AND deleted_at IS NULL", (vol_id,)).fetchone()
+            if vol is None or vol["kind"] != "volume":
+                raise ControlPlaneError(f"Attached volume {vol_id!r} not found")
+            if vol["org_id"] != resource["org_id"] or vol["project_id"] != resource["project_id"]:
+                raise AuthorizationError(f"Cross-project volume {vol_id!r} is forbidden")
+
     def _validate_dependencies(self, resource):
         spec = resource["spec"]
         for dep_key, expected_kind in (("networkId", "network"), ("targetResourceId", None)):
@@ -1025,12 +1047,7 @@ class ResourcesMixin:
                 raise AuthorizationError(f"Cross-project dependency {dep_id!r} is forbidden")
             if expected_kind and dep["kind"] != expected_kind:
                 raise ControlPlaneError(f"Dependency {dep_key} must be kind {expected_kind!r}")
-        for vol_id in spec.get("volumeIds") or []:
-            vol = self.conn.execute("SELECT * FROM resources WHERE id=? AND deleted_at IS NULL", (vol_id,)).fetchone()
-            if vol is None or vol["kind"] != "volume":
-                raise ControlPlaneError(f"Attached volume {vol_id!r} not found")
-            if vol["org_id"] != resource["org_id"] or vol["project_id"] != resource["project_id"]:
-                raise AuthorizationError(f"Cross-project volume {vol_id!r} is forbidden")
+        self._validate_attached_volumes(resource, spec.get("volumeIds") or [])
 
     def list_peerings(self, org_id, project_id, *, actor="system", role="viewer",
                       allowed_actions=None, now=None):

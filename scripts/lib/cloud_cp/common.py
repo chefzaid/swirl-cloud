@@ -369,6 +369,14 @@ def principal_from_oidc_claims(claims, org_id, project_id):
     raise AuthorizationError(f"OIDC user {actor!r} has no access group for {org_id}/{project_id}")
 
 
+def _check_tag_scope(tags, tag_scope):
+    resource_tags = tags or {}
+    for key, expected in tag_scope.items():
+        if resource_tags.get(key) != expected:
+            return False, f"Tag policy requires {key}={expected}"
+    return True, "allowed"
+
+
 def _authorize_write(role, action, tags, tag_scope, allowed_actions, release_frozen, freeze_reason):
     if role == "agent":
         # Agent tokens are read-only by default unless explicitly scoped and non-prod.
@@ -379,10 +387,9 @@ def _authorize_write(role, action, tags, tag_scope, allowed_actions, release_fro
     elif role not in MUTATING_ROLES:
         return False, f"Role {role!r} is not permitted to mutate resources"
     elif tag_scope:
-        resource_tags = tags or {}
-        for key, expected in tag_scope.items():
-            if resource_tags.get(key) != expected:
-                return False, f"Tag policy requires {key}={expected}"
+        ok, reason = _check_tag_scope(tags, tag_scope)
+        if not ok:
+            return False, reason
     if release_frozen:
         env_name = (tags or {}).get("env", "prod")
         return False, f"Release freeze active for env={env_name}: {freeze_reason or 'frozen'}"
