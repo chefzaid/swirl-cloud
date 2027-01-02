@@ -122,6 +122,21 @@ def _render_scorecard_markdown(
     return verdict, "\n".join(lines)
 
 
+def _pilot_scorecard_blockers(missing_milestones: list[str], availability: float, drill_days: int, overdue_crit: int, proof_ratio: float) -> list[str]:
+    blockers: list[str] = []
+    if missing_milestones:
+        blockers.append(f"incomplete_milestones: {', '.join(missing_milestones)}")
+    if availability < 99.5:
+        blockers.append(f"availability_below_99_5 ({availability:.2f}%)")
+    if drill_days > 183:
+        blockers.append(f"restore_drill_overdue ({drill_days}d > 183d)")
+    if overdue_crit > 0:
+        blockers.append(f"overdue_critical_cves ({overdue_crit})")
+    if proof_ratio < 0.85:
+        blockers.append(f"compliance_proof_below_85pct ({proof_ratio * 100:.1f}%)")
+    return blockers
+
+
 def evaluate_pilot_scorecard(
     *,
     partner_name: str,
@@ -134,56 +149,25 @@ def evaluate_pilot_scorecard(
     """Evaluate pilot activation milestones and operational SLOs into a Go/No-Go scorecard."""
     if lang not in _PILOT_SCORECARD_I18N:
         raise ValueError(f"Unsupported language {lang!r}; expected 'en', 'fr', or 'de'")
-
     missing_milestones = [m for m in REQUIRED_MILESTONES if milestones.get(m) is not True]
     availability = _finite_float(metrics.get("availability_pct", 0.0), "availability_pct", lo=0.0, hi=100.0)
     deploys = _non_neg_int(metrics.get("deploy_count", 0), "deploy_count")
     drill_days = _non_neg_int(metrics.get("last_restore_drill_age_days", 999), "last_restore_drill_age_days")
     overdue_crit = _non_neg_int(metrics.get("open_overdue_critical_cves", 0), "open_overdue_critical_cves")
     proof_ratio = _finite_float(metrics.get("compliance_proof_ratio", 0.0), "compliance_proof_ratio", lo=0.0, hi=1.0)
-
-    blockers: list[str] = []
-    if missing_milestones:
-        blockers.append(f"incomplete_milestones: {', '.join(missing_milestones)}")
-    if availability < 99.5:
-        blockers.append(f"availability_below_99_5 ({availability:.2f}%)")
-    if drill_days > 183:
-        blockers.append(f"restore_drill_overdue ({drill_days}d > 183d)")
-    if overdue_crit > 0:
-        blockers.append(f"overdue_critical_cves ({overdue_crit})")
-    if proof_ratio < 0.85:
-        blockers.append(f"compliance_proof_below_85pct ({proof_ratio * 100:.1f}%)")
-
+    blockers = _pilot_scorecard_blockers(missing_milestones, availability, drill_days, overdue_crit, proof_ratio)
     ready = len(blockers) == 0
     verdict, md = _render_scorecard_markdown(
-        lang,
-        partner_name=partner_name,
-        window_start=window_start,
-        window_end=window_end,
-        ready=ready,
-        availability=availability,
-        deploys=deploys,
-        drill_days=drill_days,
-        proof_ratio=proof_ratio,
-        blockers=blockers,
+        lang, partner_name=partner_name, window_start=window_start, window_end=window_end,
+        ready=ready, availability=availability, deploys=deploys, drill_days=drill_days, proof_ratio=proof_ratio, blockers=blockers,
     )
-
     doc = {
-        "schemaVersion": 1,
-        "partnerName": partner_name,
-        "windowStart": window_start,
-        "windowEnd": window_end,
-        "language": lang,
-        "readyForProduction": ready,
-        "verdict": verdict,
-        "blockers": blockers,
+        "schemaVersion": 1, "partnerName": partner_name, "windowStart": window_start, "windowEnd": window_end,
+        "language": lang, "readyForProduction": ready, "verdict": verdict, "blockers": blockers,
         "milestones": {m: (milestones.get(m) is True) for m in REQUIRED_MILESTONES},
         "metrics": {
-            "availability_pct": availability,
-            "deploy_count": deploys,
-            "last_restore_drill_age_days": drill_days,
-            "open_overdue_critical_cves": overdue_crit,
-            "compliance_proof_ratio": proof_ratio,
+            "availability_pct": availability, "deploy_count": deploys, "last_restore_drill_age_days": drill_days,
+            "open_overdue_critical_cves": overdue_crit, "compliance_proof_ratio": proof_ratio,
         },
         "markdown": md,
     }

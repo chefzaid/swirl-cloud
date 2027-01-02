@@ -141,49 +141,27 @@ def ingest_document(
     chunks = chunk_text(content, chunk_size=chunk_size, overlap=overlap)
     if not chunks:
         raise ValueError("Document 'content' must not be empty")
-    doc_id = f"rag_{uuid.uuid4().hex[:12]}"
-    ts = cp.iso(now)
+    doc_id, ts = f"rag_{uuid.uuid4().hex[:12]}", cp.iso(now)
     sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
     used_model = embedding_model or "local-trigram-v1"
-
     embedded_chunks = []
     for idx, ch in enumerate(chunks):
-        vec, used_model = _embed_text(
-            ch,
-            gateway=gateway,
-            conn=conn,
-            org_id=org_id,
-            project_id=project_id,
-            actor=actor,
-            embedding_model=used_model,
-        )
+        vec, used_model = _embed_text(ch, gateway=gateway, conn=conn, org_id=org_id, project_id=project_id, actor=actor, embedding_model=used_model)
         embedded_chunks.append((idx, ch, vec))
-
     with conn:
         conn.execute(
-            """INSERT INTO rag_documents
-               (id, org_id, project_id, title, source_uri, content_sha256, chunk_count, embedding_model, created_by, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            "INSERT INTO rag_documents (id, org_id, project_id, title, source_uri, content_sha256, chunk_count, embedding_model, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (doc_id, org_id, project_id, clean_title, source_uri.strip(), sha, len(embedded_chunks), used_model, actor, ts),
         )
         for idx, ch, vec in embedded_chunks:
             conn.execute(
-                """INSERT INTO rag_chunks
-                   (id, document_id, org_id, project_id, chunk_index, content, embedding_json, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                "INSERT INTO rag_chunks (id, document_id, org_id, project_id, chunk_index, content, embedding_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (f"chk_{uuid.uuid4().hex[:12]}", doc_id, org_id, project_id, idx, ch, json.dumps(vec), ts),
             )
     return {
-        "id": doc_id,
-        "org_id": org_id,
-        "project_id": project_id,
-        "title": clean_title,
-        "source_uri": source_uri.strip(),
-        "content_sha256": sha,
-        "chunk_count": len(embedded_chunks),
-        "embedding_model": used_model,
-        "created_by": actor,
-        "created_at": ts,
+        "id": doc_id, "org_id": org_id, "project_id": project_id, "title": clean_title,
+        "source_uri": source_uri.strip(), "content_sha256": sha, "chunk_count": len(embedded_chunks),
+        "embedding_model": used_model, "created_by": actor, "created_at": ts,
     }
 
 
@@ -272,54 +250,29 @@ def query_rag(
         raise ValueError("Field 'question' is required")
     k = max(1, min(10, int(top_k)))
     rows = conn.execute(
-        """SELECT c.id, c.document_id, c.chunk_index, c.content, c.embedding_json,
-                  d.title, d.source_uri, d.embedding_model
-           FROM rag_chunks c
-           JOIN rag_documents d ON d.id = c.document_id
-           WHERE c.org_id=? AND c.project_id=?""",
+        "SELECT c.id, c.document_id, c.chunk_index, c.content, c.embedding_json, d.title, d.source_uri, d.embedding_model "
+        "FROM rag_chunks c JOIN rag_documents d ON d.id = c.document_id WHERE c.org_id=? AND c.project_id=?",
         (org_id, project_id),
     ).fetchall()
     if not rows:
         return {"question": q, "matches": [], "answer": None, "grounded": False}
-
-    emb_model = rows[0]["embedding_model"]
-    q_vec, _ = _embed_text(
-        q,
-        gateway=gateway,
-        conn=conn,
-        org_id=org_id,
-        project_id=project_id,
-        actor=actor,
-        embedding_model=emb_model,
+    q_vec, _ = _embed_text(q, gateway=gateway, conn=conn, org_id=org_id, project_id=project_id, actor=actor, embedding_model=rows[0]["embedding_model"])
+    scored = sorted(
+        (
+            {
+                "chunk_id": r["id"], "document_id": r["document_id"], "title": r["title"],
+                "source_uri": r["source_uri"], "chunk_index": int(r["chunk_index"]),
+                "score": round(cosine_similarity(q_vec, json.loads(r["embedding_json"])), 4),
+                "content": r["content"],
+            }
+            for r in rows
+        ),
+        key=lambda item: item["score"],
+        reverse=True,
     )
-    scored = [
-        {
-            "chunk_id": r["id"],
-            "document_id": r["document_id"],
-            "title": r["title"],
-            "source_uri": r["source_uri"],
-            "chunk_index": int(r["chunk_index"]),
-            "score": round(cosine_similarity(q_vec, json.loads(r["embedding_json"])), 4),
-            "content": r["content"],
-        }
-        for r in rows
-    ]
-    scored.sort(key=lambda item: item["score"], reverse=True)
     top_matches = scored[:k]
-
     answer, metering = (
-        _generate_grounded_answer(
-            gateway, conn, model=model, question=q, top_matches=top_matches,
-            org_id=org_id, project_id=project_id, actor=actor,
-        )
-        if gateway is not None and model
-        else (None, None)
+        _generate_grounded_answer(gateway, conn, model=model, question=q, top_matches=top_matches, org_id=org_id, project_id=project_id, actor=actor)
+        if gateway is not None and model else (None, None)
     )
-
-    return {
-        "question": q,
-        "matches": top_matches,
-        "answer": answer,
-        "grounded": bool(top_matches),
-        "swirl_metering": metering,
-    }
+    return {"question": q, "matches": top_matches, "answer": answer, "grounded": bool(top_matches), "swirl_metering": metering}

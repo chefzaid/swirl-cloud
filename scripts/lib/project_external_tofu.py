@@ -86,6 +86,33 @@ def _validate_external_tofu_inputs(
     )
 
 
+def _build_external_tofu_ci_jobs(environment: str, state_name: str, state_address: str, target_vault_path: str) -> dict[str, Any]:
+    return {
+        f"tofu-plan-{environment}": {
+            "stage": "validate",
+            "variables": {
+                "TF_STATE_NAME": state_name,
+                "TF_HTTP_ADDRESS": state_address,
+                "TF_HTTP_LOCK_ADDRESS": f"{state_address}/lock",
+                "TF_HTTP_UNLOCK_ADDRESS": f"{state_address}/lock",
+            },
+            "script": ["tofu init -input=false", "tofu plan -input=false -out=plan.tfplan"],
+            "rules": [{"if": '$CI_PIPELINE_SOURCE == "merge_request_event"'}],
+        },
+        f"tofu-apply-{environment}": {
+            "stage": "deploy-int" if environment != "prod" else "promote-prod",
+            "variables": {"TF_STATE_NAME": state_name, "TF_HTTP_ADDRESS": state_address, "VAULT_OUTPUT_PATH": target_vault_path},
+            "script": [
+                "tofu init -input=false",
+                "tofu apply -input=false -auto-approve",
+                "tofu output -json > tofu-outputs.json",
+                f'echo "Writing external infra outputs to Vault path {target_vault_path}"',
+            ],
+            "rules": [{"if": "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"}],
+        },
+    }
+
+
 def compile_project_external_tofu(
     *,
     app_name: str,
@@ -98,60 +125,18 @@ def compile_project_external_tofu(
 ) -> dict[str, Any]:
     """Compile encrypted-state OpenTofu CI jobs and Vault handoff for a project."""
     target_vault_path, gl_url = _validate_external_tofu_inputs(
-        app_name=app_name,
-        environment=environment,
-        provider=provider,
-        region=region,
-        resources=resources,
-        gitlab_project_api_url=gitlab_project_api_url,
-        vault_output_path=vault_output_path,
+        app_name=app_name, environment=environment, provider=provider, region=region,
+        resources=resources, gitlab_project_api_url=gitlab_project_api_url, vault_output_path=vault_output_path,
     )
     state_name = f"{app_name}-{environment}-external"
     state_address = f"{gl_url.rstrip('/')}/terraform/state/{state_name}"
-
-    ci_jobs = {
-        f"tofu-plan-{environment}": {
-            "stage": "validate",
-            "variables": {
-                "TF_STATE_NAME": state_name,
-                "TF_HTTP_ADDRESS": state_address,
-                "TF_HTTP_LOCK_ADDRESS": f"{state_address}/lock",
-                "TF_HTTP_UNLOCK_ADDRESS": f"{state_address}/lock",
-            },
-            "script": [
-                "tofu init -input=false",
-                "tofu plan -input=false -out=plan.tfplan",
-            ],
-            "rules": [{"if": '$CI_PIPELINE_SOURCE == "merge_request_event"'}],
-        },
-        f"tofu-apply-{environment}": {
-            "stage": "deploy-int" if environment != "prod" else "promote-prod",
-            "variables": {
-                "TF_STATE_NAME": state_name,
-                "TF_HTTP_ADDRESS": state_address,
-                "VAULT_OUTPUT_PATH": target_vault_path,
-            },
-            "script": [
-                "tofu init -input=false",
-                "tofu apply -input=false -auto-approve",
-                "tofu output -json > tofu-outputs.json",
-                f'echo "Writing external infra outputs to Vault path {target_vault_path}"',
-            ],
-            "rules": [{"if": "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"}],
-        },
-    }
-
     return {
         "appName": app_name,
         "environment": environment,
         "provider": provider,
         "region": region,
-        "stateBackend": {
-            "type": "http-gitlab-encrypted",
-            "address": state_address,
-            "encryptedAtRest": True,
-        },
+        "stateBackend": {"type": "http-gitlab-encrypted", "address": state_address, "encryptedAtRest": True},
         "vaultOutputPath": target_vault_path,
         "resourceCount": len(resources),
-        "ciJobs": ci_jobs,
+        "ciJobs": _build_external_tofu_ci_jobs(environment, state_name, state_address, target_vault_path),
     }

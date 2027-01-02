@@ -369,6 +369,22 @@ def plan_offboard_erasure(cfg, *, export_verified=False, argocd_namespace="infra
     }
 
 
+def _execute_tenant_action(cfg: dict, out: Path, args: argparse.Namespace) -> dict:
+    if args.action == "render":
+        res = render_tenant_manifests(cfg, argocd_namespace=args.argocd_namespace)
+        _safe_write_text(out / f"tenant-{cfg['slug']}.yaml", _dump_yaml(res["manifests"]))
+        _safe_write_text(out / f"vault-policy-{cfg['slug']}.json", json.dumps(res["vault_policy"], indent=2, sort_keys=True) + "\n")
+        return {"action": "render", "tenant": cfg["slug"], "tier": cfg["tier"], "namespaces": res["namespaces"], "manifest_count": len(res["manifests"])}
+    if args.action == "suspend":
+        res = render_suspend_quarantine(cfg, reason=args.reason)
+        _safe_write_text(out / f"quarantine-{cfg['slug']}.yaml", _dump_yaml(res["quarantine_policies"]))
+        _safe_write_text(out / f"quarantine-{cfg['slug']}.json", json.dumps(res, indent=2, sort_keys=True) + "\n")
+        return {"action": "suspend", "tenant": cfg["slug"], "data_deleted": False, "policy_count": len(res["quarantine_policies"])}
+    plan = plan_offboard_erasure(cfg, export_verified=args.export_verified, argocd_namespace=args.argocd_namespace)
+    _safe_write_text(out / f"offboard-{cfg['slug']}.json", json.dumps(plan, indent=2, sort_keys=True) + "\n")
+    return plan
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tenant_file", help="Path to tenants/<slug>.yaml or .json")
@@ -379,62 +395,17 @@ def main():
     parser.add_argument("--export-verified", action="store_true", help="Confirm Data Act export before offboard erasure")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-
     try:
         cfg = validate_tenant(load_tenant(args.tenant_file))
         out = Path(args.output)
         if out.is_symlink():
             raise TenantContractError(f"Refusing symlinked output directory: {out}")
         out.mkdir(parents=True, exist_ok=True)
-        if args.action == "render":
-            res = render_tenant_manifests(cfg, argocd_namespace=args.argocd_namespace)
-            _safe_write_text(out / f"tenant-{cfg['slug']}.yaml", _dump_yaml(res["manifests"]))
-            _safe_write_text(
-                out / f"vault-policy-{cfg['slug']}.json",
-                json.dumps(res["vault_policy"], indent=2, sort_keys=True) + "\n",
-            )
-            summary = {
-                "action": "render",
-                "tenant": cfg["slug"],
-                "tier": cfg["tier"],
-                "namespaces": res["namespaces"],
-                "manifest_count": len(res["manifests"]),
-            }
-        elif args.action == "suspend":
-            res = render_suspend_quarantine(cfg, reason=args.reason)
-            _safe_write_text(
-                out / f"quarantine-{cfg['slug']}.yaml",
-                _dump_yaml(res["quarantine_policies"]),
-            )
-            _safe_write_text(
-                out / f"quarantine-{cfg['slug']}.json",
-                json.dumps(res, indent=2, sort_keys=True) + "\n",
-            )
-            summary = {
-                "action": "suspend",
-                "tenant": cfg["slug"],
-                "data_deleted": False,
-                "policy_count": len(res["quarantine_policies"]),
-            }
-        else:
-            plan = plan_offboard_erasure(
-                cfg,
-                export_verified=args.export_verified,
-                argocd_namespace=args.argocd_namespace,
-            )
-            _safe_write_text(
-                out / f"offboard-{cfg['slug']}.json",
-                json.dumps(plan, indent=2, sort_keys=True) + "\n",
-            )
-            summary = plan
+        summary = _execute_tenant_action(cfg, out, args)
     except TenantContractError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-
-    if args.json:
-        print(json.dumps(summary, indent=2, sort_keys=True))
-    else:
-        print(f"Tenant {cfg['slug']} action={args.action} written to {args.output}")
+    print(json.dumps(summary, indent=2, sort_keys=True) if args.json else f"Tenant {cfg['slug']} action={args.action} written to {args.output}")
     return 0
 
 

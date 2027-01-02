@@ -140,9 +140,7 @@ def record_operator_action(
     action_clean, consent_clean, is_emergency = _validate_transparency_action(
         org_id, operator, action, target_resource, reason_or_ticket, consent_approval_id, emergency_breakglass,
     )
-
-    ts = cp.iso(now)
-    eid = cp.new_id("otl")
+    ts, eid = cp.iso(now), cp.new_id("otl")
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
         prev = plane.conn.execute(
@@ -152,33 +150,20 @@ def record_operator_action(
         seq = 1 if prev is None else int(prev["seq"]) + 1
         prev_hash = GENESIS_HASH if prev is None else str(prev["entry_hash"])
         entry = {
-            "id": eid,
-            "org_id": org_id,
-            "seq": seq,
-            "timestamp": ts,
-            "operator": operator,
-            "operator_role": operator_role,
-            "project_id": project_id,
-            "action": action_clean,
-            "target_resource": target_resource,
-            "host_name": host_name,
-            "reason_or_ticket": reason_or_ticket.strip(),
-            "consent_approval_id": consent_clean,
-            "emergency": is_emergency,
-            "prev_hash": prev_hash,
+            "id": eid, "org_id": org_id, "seq": seq, "timestamp": ts,
+            "operator": operator, "operator_role": operator_role, "project_id": project_id,
+            "action": action_clean, "target_resource": target_resource, "host_name": host_name,
+            "reason_or_ticket": reason_or_ticket.strip(), "consent_approval_id": consent_clean,
+            "emergency": is_emergency, "prev_hash": prev_hash,
         }
         entry["entry_hash"] = _compute_entry_hash(entry)
         plane.conn.execute(
-            """INSERT INTO operator_transparency_log (
-                   id, org_id, seq, timestamp, operator, operator_role, project_id,
-                   action, target_resource, host_name, reason_or_ticket,
-                   consent_approval_id, emergency, prev_hash, entry_hash
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            "INSERT INTO operator_transparency_log (id, org_id, seq, timestamp, operator, operator_role, project_id, action, target_resource, host_name, reason_or_ticket, consent_approval_id, emergency, prev_hash, entry_hash) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                entry["id"], entry["org_id"], entry["seq"], entry["timestamp"],
-                entry["operator"], entry["operator_role"], entry["project_id"],
-                entry["action"], entry["target_resource"], entry["host_name"],
-                entry["reason_or_ticket"], entry["consent_approval_id"],
+                entry["id"], entry["org_id"], entry["seq"], entry["timestamp"], entry["operator"],
+                entry["operator_role"], entry["project_id"], entry["action"], entry["target_resource"],
+                entry["host_name"], entry["reason_or_ticket"], entry["consent_approval_id"],
                 1 if entry["emergency"] else 0, entry["prev_hash"], entry["entry_hash"],
             ),
         )

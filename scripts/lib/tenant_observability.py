@@ -140,6 +140,20 @@ def _tenant_alert_rule(alert: str, expr: str, for_dur: str, severity: str, org: 
     }
 
 
+def _compile_custom_tenant_rule(extra: dict, ns: str, org: str, project: str) -> dict:
+    alert_name = str(extra.get("alert", "")).strip()
+    if not alert_name or not _CUSTOM_ALERT_NAME_RE.fullmatch(alert_name):
+        raise TenantObservabilityError(f"Invalid custom alert name {alert_name!r}")
+    expr = validate_tenant_promql(str(extra.get("expr", "")), ns)
+    severity = str(extra.get("severity", "warning"))
+    if severity not in ("info", "warning", "critical"):
+        raise TenantObservabilityError(f"Unsupported severity {severity!r}")
+    for_dur = str(extra.get("for", "5m")).strip()
+    if not DURATION_RE.fullmatch(for_dur):
+        raise TenantObservabilityError(f"Invalid alert duration {for_dur!r}; expected e.g. 5m, 30s, 1h")
+    return _tenant_alert_rule(alert_name, expr, for_dur, severity, org, project, str(extra.get("summary", alert_name)))
+
+
 def render_tenant_prometheus_rule(
     *,
     org: str,
@@ -150,62 +164,22 @@ def render_tenant_prometheus_rule(
     """Render a namespace-pinned PrometheusRule for a tenant project."""
     ns = tenant_namespace(org, project)
     t = validate_thresholds(thresholds)
-
     rules = [
-        _tenant_alert_rule(
-            "TenantVMHighCpuSteal",
-            f'rate(kubevirt_vmi_cpu_steal_seconds_total{{namespace="{ns}"}}[5m]) > {t["vm_cpu_steal_ratio"]}',
-            "10m", "warning", org, project,
-            f"VM CPU steal above {t['vm_cpu_steal_ratio']:.0%} in {org}/{project}",
-        ),
-        _tenant_alert_rule(
-            "TenantVolumeNearFull",
-            f'(kubelet_volume_stats_used_bytes{{namespace="{ns}"}} / kubelet_volume_stats_capacity_bytes{{namespace="{ns}"}}) > {t["volume_used_ratio"]}',
-            "15m", "warning", org, project,
-            f"Block volume above {t['volume_used_ratio']:.0%} full in {org}/{project}",
-        ),
-        _tenant_alert_rule(
-            "TenantPostgresReplicationLagHigh",
-            f'cnpg_pg_replication_lag{{namespace="{ns}"}} > {t["postgres_lag_seconds"]}',
-            "5m", "critical", org, project,
-            f"Managed PostgreSQL replication lag > {t['postgres_lag_seconds']}s in {org}/{project}",
-        ),
-        _tenant_alert_rule(
-            "TenantBucketQuotaNearLimit",
-            f'(swirl_bucket_used_bytes{{namespace="{ns}"}} / swirl_bucket_quota_bytes{{namespace="{ns}"}}) > {t["bucket_used_ratio"]}',
-            "30m", "warning", org, project,
-            f"Object storage bucket above {t['bucket_used_ratio']:.0%} quota in {org}/{project}",
-        ),
+        _tenant_alert_rule("TenantVMHighCpuSteal", f'rate(kubevirt_vmi_cpu_steal_seconds_total{{namespace="{ns}"}}[5m]) > {t["vm_cpu_steal_ratio"]}', "10m", "warning", org, project, f"VM CPU steal above {t['vm_cpu_steal_ratio']:.0%} in {org}/{project}"),
+        _tenant_alert_rule("TenantVolumeNearFull", f'(kubelet_volume_stats_used_bytes{{namespace="{ns}"}} / kubelet_volume_stats_capacity_bytes{{namespace="{ns}"}}) > {t["volume_used_ratio"]}', "15m", "warning", org, project, f"Block volume above {t['volume_used_ratio']:.0%} full in {org}/{project}"),
+        _tenant_alert_rule("TenantPostgresReplicationLagHigh", f'cnpg_pg_replication_lag{{namespace="{ns}"}} > {t["postgres_lag_seconds"]}', "5m", "critical", org, project, f"Managed PostgreSQL replication lag > {t['postgres_lag_seconds']}s in {org}/{project}"),
+        _tenant_alert_rule("TenantBucketQuotaNearLimit", f'(swirl_bucket_used_bytes{{namespace="{ns}"}} / swirl_bucket_quota_bytes{{namespace="{ns}"}}) > {t["bucket_used_ratio"]}', "30m", "warning", org, project, f"Object storage bucket above {t['bucket_used_ratio']:.0%} quota in {org}/{project}"),
+        *(_compile_custom_tenant_rule(extra, ns, org, project) for extra in (custom_rules or [])),
     ]
-
-    for extra in custom_rules or []:
-        alert_name = str(extra.get("alert", "")).strip()
-        if not alert_name or not _CUSTOM_ALERT_NAME_RE.fullmatch(alert_name):
-            raise TenantObservabilityError(f"Invalid custom alert name {alert_name!r}")
-        expr = validate_tenant_promql(str(extra.get("expr", "")), ns)
-        severity = str(extra.get("severity", "warning"))
-        if severity not in ("info", "warning", "critical"):
-            raise TenantObservabilityError(f"Unsupported severity {severity!r}")
-        for_dur = str(extra.get("for", "5m")).strip()
-        if not DURATION_RE.fullmatch(for_dur):
-            raise TenantObservabilityError(f"Invalid alert duration {for_dur!r}; expected e.g. 5m, 30s, 1h")
-        rules.append(_tenant_alert_rule(alert_name, expr, for_dur, severity, org, project, str(extra.get("summary", alert_name))))
-
-    # Self-verify every generated rule obeys strict tenant namespace isolation
     for rule in rules:
         validate_tenant_promql(rule["expr"], ns)
-
     return {
         "apiVersion": "monitoring.coreos.com/v1",
         "kind": "PrometheusRule",
         "metadata": {
             "name": f"tenant-{org}-{project}-alerts",
             "namespace": ns,
-            "labels": {
-                "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
-                "swirl-cloud.io/org": org,
-                "swirl-cloud.io/project": project,
-            },
+            "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane", "swirl-cloud.io/org": org, "swirl-cloud.io/project": project},
         },
         "spec": {"groups": [{"name": f"{ns}.resources", "rules": rules}]},
     }
