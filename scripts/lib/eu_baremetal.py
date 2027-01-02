@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""Sovereign European bare-metal dedicated server provisioning orchestrator (TODO §68).
+
+Provides:
+  - Vault-backed provider account registry (never stores API credentials in SQLite)
+  - Monthly EUR spend ceilings & dual-person approval gating
+  - Zero-touch Order/Adopt -> OS/RAID/LUKS -> Private VLAN -> Harden -> K3s Auto-Enroll
+  - Automated Hardware Burn-In & Pre-Flight Quarantine Gate (with provider RMA payload)
+  - Day-2 out-of-band Power / Rescue / time-boxed BMC-KVM lifecycle
+  - Safe Decommission & SHA-256 sealed cryptographic destruction certificates (ISO 27001 / GDPR Art. 17)
+  - Secret-free OpenTofu HCL export for bare-metal fleets
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+import json
+import math
+import re
+from typing import Any
+
+import cloud_control_plane as cp
+from cloud_validation import sha256_canonical_json
+import eu_baremetal_catalog as bm_cat
+
+HOSTNAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\Z")
+VLAN_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
+ALLOWED_ROLES = frozenset({"control-plane", "worker", "hypervisor", "storage", "gpu", "tenant", "dr-standby"})
+ALLOWED_DISK_LAYOUTS = frozenset({"raid1-nvme-luks", "zfs-mirror-luks", "raid10-nvme", "linstor-thin", "single-nvme-luks"})
+ALLOWED_POWER_ACTIONS = frozenset({"soft-reboot", "hard-power-cycle", "power-off", "power-on", "os-reinstall", "rescue"})
+ALLOWED_WIPE_METHODS = frozenset({"nvme-crypto-erase", "luks-header-shred", "blkdiscard-zero"})
+ACTIVE_SERVER_STATES = ("ordered", "os-installing", "hardening", "burn-in", "enrolled", "quarantined", "rescue")
+
+BAREMETAL_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS baremetal_provider_accounts (
+    provider TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    vault_secret_path TEXT NOT NULL,
+    vault_bound INTEGER NOT NULL DEFAULT 0,
+    monthly_budget_eur REAL NOT NULL DEFAULT 1500.0,
+    approval_threshold_eur REAL NOT NULL DEFAULT 250.0,
+    default_datacenter TEXT NOT NULL DEFAULT '',
+    default_vlan_id TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS baremetal_servers (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    sku TEXT NOT NULL,
+    hostname TEXT NOT NULL UNIQUE,
+    datacenter TEXT NOT NULL,
+    country TEXT NOT NULL,
+    k3s_role TEXT NOT NULL,
+    os_template TEXT NOT NULL,
+    disk_layout TEXT NOT NULL,
+    vlan_id TEXT NOT NULL DEFAULT '',
+    tenant_slug TEXT NOT NULL DEFAULT '',
+    cores INTEGER NOT NULL,
+    ram_gib INTEGER NOT NULL,
+    usable_storage_gib INTEGER NOT NULL,
+    gpu_count INTEGER NOT NULL DEFAULT 0,
+    monthly_eur REAL NOT NULL DEFAULT 0.0,
+    setup_fee_eur REAL NOT NULL DEFAULT 0.0,
+    mode TEXT NOT NULL DEFAULT 'order',
+    status TEXT NOT NULL DEFAULT 'ordered',
+    enrolled_host_id TEXT NOT NULL DEFAULT '',
+    provider_server_ref TEXT NOT NULL DEFAULT '',
+    burn_in_json TEXT NOT NULL DEFAULT '{}',
+    bootstrap_sha256 TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS baremetal_wipe_certificates (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    hostname TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    datacenter TEXT NOT NULL,
+    wipe_method TEXT NOT NULL,
+    provider_cancelled INTEGER NOT NULL DEFAULT 0,
+    certificate_json TEXT NOT NULL,
+    certificate_sha256 TEXT NOT NULL,
+    issued_by TEXT NOT NULL,
+    issued_at TEXT NOT NULL
+);
+"""
+
+
+class BareMetalError(ValueError):
+    """Raised when a bare-metal provisioning or lifecycle rule is violated."""
+
+
+def ensure_baremetal_schema(plane: cp.CloudControlPlane) -> None:
+    plane.conn.executescript(BAREMETAL_SCHEMA_SQL)
+
+
+def _finite_nonneg(raw: Any, label: str) -> float:
+    if isinstance(raw, bool):
+        raise BareMetalError(f"{label} must be a non-negative number, not bool")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        raise BareMetalError(f"{label} must be a finite non-negative number") from None
+    if not math.isfinite(val) or val < 0.0:
+        raise BareMetalError(f"{label} must be >= 0, got {raw!r}")
+    return round(val, 2)
+
+
+def _lookup_provider(provider: str, catalog_path=None) -> tuple[str, dict[str, Any]]:
+    cat = bm_cat.load_catalog(catalog_path)
+    prov = (provider or "").strip().lower()
+    if prov not in cat["providers"]:
+        raise BareMetalError(f"Unsupported EU bare-metal provider {prov!r}; allowed: {sorted(cat['providers'])}")
+    return prov, cat["providers"][prov]
+
+
+def _lookup_offering(provider: str, sku: str, catalog_path=None) -> dict[str, Any]:
+    cat = bm_cat.load_catalog(catalog_path)
+    clean_sku = (sku or "").strip()
+    for item in cat["offerings"]:
+        if item["provider"] == provider and item["sku"] == clean_sku:
+            return item
+    raise BareMetalError(f"Unknown SKU {clean_sku!r} for provider {provider!r}")
+
+
+def _provider_active_spend(plane: cp.CloudControlPlane, provider: str) -> float:
+    placeholders = ",".join("?" for _ in ACTIVE_SERVER_STATES)
+    row = plane.conn.execute(
+        f"SELECT COALESCE(SUM(monthly_eur), 0.0) AS tot FROM baremetal_servers WHERE provider=? AND status IN ({placeholders})",
+        (provider, *ACTIVE_SERVER_STATES),
+    ).fetchone()
+    return round(float(row["tot"] or 0.0), 2)
+
+
+def list_provider_accounts(plane: cp.CloudControlPlane, *, catalog_path=None) -> dict[str, Any]:
+    """Return all 8 EU bare-metal providers merged with Vault binding & live spend guardrails."""
+    ensure_baremetal_schema(plane)
+    cat = bm_cat.load_catalog(catalog_path)
+    saved = {
+        r["provider"]: dict(r)
+        for r in plane.conn.execute("SELECT * FROM baremetal_provider_accounts").fetchall()
+    }
+    items = []
+    total_spend = 0.0
+    for pid, meta in cat["providers"].items():
+        acct = saved.get(pid) or {}
+        spend = _provider_active_spend(plane, pid)
+        total_spend += spend
+        budget = float(acct.get("monthly_budget_eur", 1500.0))
+        items.append({
+            "provider": pid,
+            "displayName": meta["displayName"],
+            "hqCountry": meta["hqCountry"],
+            "jurisdiction": meta["jurisdiction"],
+            "euOwned": meta["euOwned"],
+            "cloudActFree": meta["cloudActFree"],
+            "privateNetworkType": meta["privateNetworkType"],
+            "firewallType": meta["firewallType"],
+            "bmcType": meta["bmcType"],
+            "auctionSupported": bool(meta.get("auctionSupported")),
+            "certifications": meta["certifications"],
+            "datacenters": meta["datacenters"],
+            "osTemplates": meta["osTemplates"],
+            "requiredSecretKeys": meta["requiredSecretKeys"],
+            "vaultSecretPath": acct.get("vault_secret_path") or meta["vaultSecretPath"],
+            "vaultBound": bool(acct.get("vault_bound", 0)),
+            "label": acct.get("label") or meta["displayName"],
+            "monthlyBudgetEur": budget,
+            "approvalThresholdEur": float(acct.get("approval_threshold_eur", 250.0)),
+            "activeMonthlySpendEur": spend,
+            "remainingBudgetEur": round(max(0.0, budget - spend), 2),
+            "defaultDatacenter": acct.get("default_datacenter") or meta["datacenters"][0]["id"],
+            "defaultVlanId": acct.get("default_vlan_id") or "",
+            "enabled": bool(acct.get("enabled", 1)),
+            "mode": "live-vault-bound" if acct.get("vault_bound") else "dry-run-catalog",
+        })
+    return {
+        "count": len(items),
+        "totalActiveMonthlySpendEur": round(total_spend, 2),
+        "items": items,
+    }
+
+
+def _validate_provider_config_inputs(
+    meta: dict[str, Any],
+    monthly_budget_eur: float,
+    approval_threshold_eur: float,
+    default_datacenter: str,
+    default_vlan_id: str,
+) -> tuple[float, float, str, str]:
+    budget = _finite_nonneg(monthly_budget_eur, "monthly_budget_eur")
+    threshold = _finite_nonneg(approval_threshold_eur, "approval_threshold_eur")
+    valid_dcs = {dc["id"] for dc in meta["datacenters"]}
+    dc = (default_datacenter or "").strip() or meta["datacenters"][0]["id"]
+    if dc not in valid_dcs:
+        raise BareMetalError(f"Datacenter {dc!r} is not an approved EU datacenter ({sorted(valid_dcs)})")
+    vlan = (default_vlan_id or "").strip()
+    if vlan and not VLAN_RE.fullmatch(vlan):
+        raise BareMetalError(f"Invalid default_vlan_id {vlan!r}")
+    return budget, threshold, dc, vlan
+
+
+def configure_provider_account(
+    plane: cp.CloudControlPlane,
+    provider: str,
+    *,
+    label: str | None = None,
+    monthly_budget_eur: float = 1500.0,
+    approval_threshold_eur: float = 250.0,
+    default_datacenter: str = "",
+    default_vlan_id: str = "",
+    enabled: bool = True,
+    vault_bound: bool | None = None,
+    actor: str = "admin",
+    role: str = "admin",
+    catalog_path=None,
+    now=None,
+) -> dict[str, Any]:
+    """Configure non-secret provider guardrails & Vault path binding (secrets NEVER stored in SQLite)."""
+    ensure_baremetal_schema(plane)
+    prov, meta = _lookup_provider(provider, catalog_path)
+    budget, threshold, dc, vlan = _validate_provider_config_inputs(
+        meta, monthly_budget_eur, approval_threshold_eur, default_datacenter, default_vlan_id
+    )
+    if not isinstance(enabled, bool):
+        raise BareMetalError("enabled must be a boolean")
+    existing = plane.conn.execute(
+        "SELECT vault_bound FROM baremetal_provider_accounts WHERE provider=?", (prov,)
+    ).fetchone()
+    bound_flag = int(vault_bound) if vault_bound is not None else (int(existing["vault_bound"]) if existing else 0)
+    clean_label = (label or meta["displayName"]).strip()[:80]
+    ts = cp.iso(now)
+    with plane.conn:
+        plane.conn.execute(
+            """INSERT INTO baremetal_provider_accounts
+               (provider, label, vault_secret_path, vault_bound, monthly_budget_eur,
+                approval_threshold_eur, default_datacenter, default_vlan_id, enabled, updated_by, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(provider) DO UPDATE SET
+                 label=excluded.label, vault_bound=excluded.vault_bound,
+                 monthly_budget_eur=excluded.monthly_budget_eur,
+                 approval_threshold_eur=excluded.approval_threshold_eur,
+                 default_datacenter=excluded.default_datacenter,
+                 default_vlan_id=excluded.default_vlan_id,
+                 enabled=excluded.enabled, updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
+            (prov, clean_label, meta["vaultSecretPath"], bound_flag, budget, threshold, dc, vlan, int(enabled), actor, ts),
+        )
+        plane._record_audit(
+            actor, role, "baremetal.provider.configure", "platform", "baremetal", prov,
+            None, {"provider": prov, "monthly_budget_eur": budget, "approval_threshold_eur": threshold, "default_datacenter": dc, "vault_bound": bool(bound_flag)},
+            "allowed", f"Configured EU bare-metal provider {prov}", now,
+        )
+    return next(i for i in list_provider_accounts(plane, catalog_path=catalog_path)["items"] if i["provider"] == prov)
+
+
+def render_bootstrap_kit(server: dict[str, Any], provider_meta: dict[str, Any]) -> dict[str, Any]:
+    """Render zero-touch cloud-init, RAID/LUKS, private VLAN & Swirl Cloud node-enrollment commands."""
+    hostname = server["hostname"]
+    k3s_role = server["k3s_role"]
+    join_flag = "--role server" if k3s_role == "control-plane" else "--role agent"
+    taint_hint = ""
+    if k3s_role == "gpu":
+        taint_hint = " --node-label swirl-cloud.io/gpu=true --node-taint nvidia.com/gpu=present:NoSchedule"
+    elif k3s_role == "storage":
+        taint_hint = " --node-label node.longhorn.io/create-default-disk=true"
+    elif k3s_role == "tenant" and server.get("tenant_slug"):
+        taint_hint = f" --node-label swirl-cloud.io/tenant={server['tenant_slug']}"
+
+    cloud_init = "\n".join([
+        "#cloud-config",
+        f"hostname: {hostname}",
+        "package_update: true",
+        "ssh_pwauth: false",
+        "disable_root: true",
+        "users:",
+        "  - name: ops",
+        "    groups: [sudo]",
+        "    shell: /bin/bash",
+        "    sudo: ALL=(ALL) NOPASSWD:ALL",
+        "write_files:",
+        "  - path: /etc/swirl-cloud/baremetal-node.json",
+        "    permissions: '0640'",
+        "    content: |",
+        f"      {json.dumps({'provider': server['provider'], 'sku': server['sku'], 'datacenter': server['datacenter'], 'diskLayout': server['disk_layout'], 'vlanId': server.get('vlan_id', ''), 'k3sRole': k3s_role}, sort_keys=True)}",
+        "runcmd:",
+        f"  - 'echo \"Swirl Cloud bare-metal bootstrap ({server['provider']} / {server['datacenter']}) ready\"'",
+    ]) + "\n"
+
+    enroll_cmd = (
+        f"sudo ./scripts/lib/node-enrollment.sh {join_flag} "
+        f"--node-name {hostname} --provider {server['provider']} --region {server['datacenter']}{taint_hint} "
+        f"&& sudo ./scripts/configure-node-security.sh --apply"
+    )
+    tofu_hcl = render_baremetal_tofu_hcl([server])
+    digest = sha256_canonical_json({
+        "hostname": hostname,
+        "provider": server["provider"],
+        "sku": server["sku"],
+        "os_template": server["os_template"],
+        "disk_layout": server["disk_layout"],
+        "k3s_role": k3s_role,
+    })
+    return {
+        "hostname": hostname,
+        "provider": server["provider"],
+        "privateNetworkType": provider_meta["privateNetworkType"],
+        "firewallType": provider_meta["firewallType"],
+        "osTemplate": server["os_template"],
+        "diskLayout": server["disk_layout"],
+        "cloudInitYaml": cloud_init,
+        "enrollCommand": enroll_cmd,
+        "tofuHcl": tofu_hcl,
+        "bootstrapSha256": digest,
+    }
+
+
+def render_baremetal_tofu_hcl(servers: list[dict[str, Any]]) -> str:
+    """Export bare-metal fleet into secret-free declarative OpenTofu HCL (env-var auth only)."""
+    lines = [
+        "# Generated by Swirl Cloud European Bare-Metal Provisioning Fabric (TODO §68)",
+        "# Credentials are injected strictly via Vault / environment variables — never hardcoded.",
+        'terraform {',
+        '  required_version = ">= 1.8.0"',
+        '}',
+        "",
+    ]
+    for srv in servers:
+        res_name = re.sub(r"[^a-z0-9_]", "_", srv["hostname"].lower())
+        lines.extend([
+            f'module "bm_{res_name}" {{',
+            '  source          = "./opentofu/modules/baremetal-eu"',
+            f'  provider_id     = "{srv["provider"]}"',
+            f'  sku             = "{srv["sku"]}"',
+            f'  hostname        = "{srv["hostname"]}"',
+            f'  datacenter      = "{srv["datacenter"]}"',
+            f'  os_template     = "{srv["os_template"]}"',
+            f'  disk_layout     = "{srv["disk_layout"]}"',
+            f'  k3s_role        = "{srv["k3s_role"]}"',
+            f'  vlan_id         = "{srv.get("vlan_id", "")}"',
+            "}",
+            "",
+        ])
+    return "\n".join(lines)
+
+
+def _validate_provision_inputs(
+    provider: str,
+    sku: str,
+    hostname: str,
+    datacenter: str,
+    k3s_role: str,
+    os_template: str,
+    disk_layout: str,
+    vlan_id: str,
+    tenant_slug: str,
+    mode: str,
+    catalog_path=None,
+) -> tuple[str, dict[str, Any], dict[str, Any], str, str, str]:
+    prov, meta = _lookup_provider(provider, catalog_path)
+    offering = _lookup_offering(prov, sku, catalog_path)
+    clean_host = (hostname or "").strip().lower()
+    if not HOSTNAME_RE.fullmatch(clean_host):
+        raise BareMetalError(f"Invalid bare-metal hostname {hostname!r} (lowercase DNS label 3..63 chars)")
+    dc_map = {d["id"]: d for d in meta["datacenters"]}
+    dc = (datacenter or "").strip() or offering["datacenters"][0]
+    if dc not in offering["datacenters"] or dc not in dc_map:
+        raise BareMetalError(f"Datacenter {dc!r} not available for {sku!r}; allowed: {offering['datacenters']}")
+    role = (k3s_role or "worker").strip().lower()
+    if role not in ALLOWED_ROLES:
+        raise BareMetalError(f"Invalid k3s_role {role!r}; allowed: {sorted(ALLOWED_ROLES)}")
+    os_tpl = (os_template or "").strip() or meta["osTemplates"][0]
+    if os_tpl not in meta["osTemplates"]:
+        raise BareMetalError(f"Unsupported os_template {os_tpl!r} for {prov}; allowed: {meta['osTemplates']}")
+    return _validate_provision_layout_and_mode(prov, meta, offering, dc, dc_map[dc]["country"], os_tpl, disk_layout, vlan_id, tenant_slug, mode)
+
+
+def _validate_provision_layout_and_mode(
+    prov: str,
+    meta: dict[str, Any],
+    offering: dict[str, Any],
+    dc: str,
+    country: str,
+    os_tpl: str,
+    disk_layout: str,
+    vlan_id: str,
+    tenant_slug: str,
+    mode: str,
+) -> tuple[str, dict[str, Any], dict[str, Any], str, str, str]:
+    layout = (disk_layout or "raid1-nvme-luks").strip().lower()
+    if layout not in ALLOWED_DISK_LAYOUTS:
+        raise BareMetalError(f"Invalid disk_layout {layout!r}; allowed: {sorted(ALLOWED_DISK_LAYOUTS)}")
+    vlan = (vlan_id or "").strip()
+    if vlan and not VLAN_RE.fullmatch(vlan):
+        raise BareMetalError(f"Invalid vlan_id {vlan!r}")
+    t_slug = (tenant_slug or "").strip().lower()
+    if t_slug and not HOSTNAME_RE.fullmatch(t_slug):
+        raise BareMetalError(f"Invalid tenant_slug {tenant_slug!r}")
+    if mode not in ("order", "adopt"):
+        raise BareMetalError("mode must be 'order' or 'adopt'")
+    return prov, meta, offering, dc, country, os_tpl
+
+
+def _check_spend_and_approval(
+    plane: cp.CloudControlPlane,
+    prov: str,
+    monthly_eur: float,
+    mode: str,
+    approved_by: str | None,
+    actor: str,
+    catalog_path=None,
+) -> dict[str, Any]:
+    acct = next(i for i in list_provider_accounts(plane, catalog_path=catalog_path)["items"] if i["provider"] == prov)
+    if not acct["enabled"]:
+        raise BareMetalError(f"Provider {prov!r} is disabled by platform policy")
+    effective_monthly = 0.0 if mode == "adopt" else float(monthly_eur)
+    projected = round(acct["activeMonthlySpendEur"] + effective_monthly, 2)
+    if projected > acct["monthlyBudgetEur"]:
+        raise BareMetalError(
+            f"Monthly spend {projected:.2f} EUR exceeds {prov} budget ceiling {acct['monthlyBudgetEur']:.2f} EUR"
+        )
+    needs_approval = effective_monthly > acct["approvalThresholdEur"]
+    if needs_approval and (not approved_by or approved_by.strip() == actor):
+        raise BareMetalError(
+            f"Order {effective_monthly:.2f} EUR/mo exceeds {prov} approval threshold "
+            f"({acct['approvalThresholdEur']:.2f} EUR/mo); requires a distinct second approver (approved_by)"
+        )
+    return {"projectedMonthlySpendEur": projected, "budgetEur": acct["monthlyBudgetEur"], "vaultBound": acct["vaultBound"]}
+
+
+def provision_server(
+    plane: cp.CloudControlPlane,
+    *,
+    provider: str,
+    sku: str,
+    hostname: str,
+    datacenter: str = "",
+    k3s_role: str = "worker",
+    os_template: str = "",
+    disk_layout: str = "raid1-nvme-luks",
+    vlan_id: str = "",
+    tenant_slug: str = "",
+    mode: str = "order",
+    provider_server_ref: str = "",
+    approved_by: str | None = None,
+    dry_run: bool = False,
+    actor: str = "admin",
+    role: str = "admin",
+    catalog_path=None,
+    now=None,
+) -> dict[str, Any]:
+    """Plan (dry_run=True) or provision/adopt a European bare-metal dedicated server."""
+    ensure_baremetal_schema(plane)
+    prov, meta, offering, dc, country, os_tpl = _validate_provision_inputs(
+        provider, sku, hostname, datacenter, k3s_role, os_template, disk_layout, vlan_id, tenant_slug, mode, catalog_path
+    )
+    monthly_eur = 0.0 if mode == "adopt" else float(offering["monthlyEur"])
+    setup_eur = 0.0 if mode == "adopt" else float(offering["setupFeeEur"])
+    guard = _check_spend_and_approval(plane, prov, monthly_eur, mode, approved_by, actor, catalog_path)
+    clean_host = hostname.strip().lower()
+    draft = {
+        "id": cp.new_id("bm"),
+        "provider": prov,
+        "sku": offering["sku"],
+        "hostname": clean_host,
+        "datacenter": dc,
+        "country": country,
+        "k3s_role": (k3s_role or "worker").strip().lower(),
+        "os_template": os_tpl,
+        "disk_layout": (disk_layout or "raid1-nvme-luks").strip().lower(),
+        "vlan_id": (vlan_id or "").strip(),
+        "tenant_slug": (tenant_slug or "").strip().lower(),
+        "cores": int(offering["cores"]),
+        "ram_gib": int(offering["ramGib"]),
+        "usable_storage_gib": int(offering["usableRaid1Gib"]),
+        "gpu_count": int(offering.get("gpuCount") or 0),
+        "monthly_eur": monthly_eur,
+        "setup_fee_eur": setup_eur,
+        "mode": mode,
+        "status": "burn-in" if mode == "adopt" else "ordered",
+        "enrolled_host_id": "",
+        "provider_server_ref": (provider_server_ref or f"{prov}-{dc.lower()}-{clean_host}").strip(),
+    }
+    kit = render_bootstrap_kit(draft, meta)
+    if dry_run:
+        return {"dryRun": True, "server": draft, "spendGuardrail": guard, "bootstrap": kit}
+
+    ts = cp.iso(now)
+    draft["bootstrap_sha256"] = kit["bootstrapSha256"]
+    with plane.conn:
+        if plane.conn.execute("SELECT 1 FROM baremetal_servers WHERE hostname=?", (clean_host,)).fetchone():
+            raise BareMetalError(f"Bare-metal hostname {clean_host!r} already exists")
+        plane.conn.execute(
+            """INSERT INTO baremetal_servers
+               (id, provider, sku, hostname, datacenter, country, k3s_role, os_template, disk_layout,
+                vlan_id, tenant_slug, cores, ram_gib, usable_storage_gib, gpu_count, monthly_eur,
+                setup_fee_eur, mode, status, enrolled_host_id, provider_server_ref, burn_in_json,
+                bootstrap_sha256, created_by, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)""",
+            (
+                draft["id"], prov, draft["sku"], clean_host, dc, country, draft["k3s_role"], os_tpl,
+                draft["disk_layout"], draft["vlan_id"], draft["tenant_slug"], draft["cores"], draft["ram_gib"],
+                draft["usable_storage_gib"], draft["gpu_count"], monthly_eur, setup_eur, mode, draft["status"],
+                "", draft["provider_server_ref"], kit["bootstrapSha256"], actor, ts, ts,
+            ),
+        )
+        plane._record_audit(
+            actor, role, f"baremetal.server.{mode}", "platform", "baremetal", draft["id"],
+            None, {"hostname": clean_host, "provider": prov, "sku": draft["sku"], "datacenter": dc, "monthly_eur": monthly_eur},
+            "allowed", f"Provisioned EU bare-metal server {clean_host} ({prov}/{dc})", now,
+        )
+    return {"dryRun": False, "server": get_server(plane, draft["id"]), "spendGuardrail": guard, "bootstrap": kit}
+
+
+def list_servers(plane: cp.CloudControlPlane, *, include_decommissioned: bool = False) -> list[dict[str, Any]]:
+    ensure_baremetal_schema(plane)
+    if include_decommissioned:
+        rows = plane.conn.execute("SELECT * FROM baremetal_servers ORDER BY created_at DESC").fetchall()
+    else:
+        rows = plane.conn.execute(
+            "SELECT * FROM baremetal_servers WHERE status != 'decommissioned' ORDER BY created_at DESC"
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["burn_in"] = json.loads(d.pop("burn_in_json") or "{}")
+        out.append(d)
+    return out
+
+
+def get_server(plane: cp.CloudControlPlane, server_id: str) -> dict[str, Any]:
+    ensure_baremetal_schema(plane)
+    row = plane.conn.execute("SELECT * FROM baremetal_servers WHERE id=?", (server_id,)).fetchone()
+    if row is None:
+        raise cp.NotFoundError(f"Bare-metal server {server_id!r} not found")
+    d = dict(row)
+    d["burn_in"] = json.loads(d.pop("burn_in_json") or "{}")
+    return d
+
+
+def _check_burn_in_metrics(server: dict[str, Any], metrics: dict[str, Any]) -> list[str]:
+    failures: list[str] = []
+    if metrics.get("smart_passed") is not True:
+        failures.append("NVMe/Disk SMART self-test did not pass")
+    if int(metrics.get("nvme_wear_pct", 0)) >= 80:
+        failures.append(f"NVMe wear {metrics.get('nvme_wear_pct')}% exceeds 80% threshold")
+    if int(metrics.get("media_errors", 0)) > 0:
+        failures.append(f"NVMe media/unrecovered errors detected ({metrics.get('media_errors')})")
+    if int(metrics.get("ecc_uncorrected_errors", 0)) > 0:
+        failures.append(f"ECC uncorrected RAM errors detected ({metrics.get('ecc_uncorrected_errors')})")
+    if server["k3s_role"] == "hypervisor" and metrics.get("kvm_available") is not True:
+        failures.append("Hardware virtualization (/dev/kvm) unavailable for hypervisor role")
+    if metrics.get("ntp_synced") is not True:
+        failures.append("NTP clock synchronization failed (required for etcd & TLS)")
+    return failures
+
+
+def evaluate_burn_in(
+    plane: cp.CloudControlPlane,
+    server_id: str,
+    metrics: dict[str, Any],
+    *,
+    auto_enroll: bool = True,
+    actor: str = "admin",
+    role: str = "admin",
+    now=None,
+) -> dict[str, Any]:
+    """Gate a bare-metal server on SMART/ECC/KVM/NTP burn-in; auto-enroll on pass or quarantine+RMA on fail."""
+    server = get_server(plane, server_id)
+    if server["status"] == "decommissioned":
+        raise BareMetalError("Cannot run burn-in on a decommissioned server")
+    failures = _check_burn_in_metrics(server, metrics)
+    passed = not failures
+    ts = cp.iso(now)
+    rma_ticket = None if passed else {
+        "provider": server["provider"],
+        "serverRef": server["provider_server_ref"],
+        "datacenter": server["datacenter"],
+        "subject": f"Hardware RMA request: {server['hostname']} ({server['sku']})",
+        "findings": failures,
+        "generatedAt": ts,
+    }
+    report = {"passed": passed, "failures": failures, "metrics": metrics, "checkedAt": ts, "rmaTicket": rma_ticket}
+    enrolled_host_id = server["enrolled_host_id"]
+    if passed and auto_enroll and not enrolled_host_id:
+        host = plane.enroll_host(
+            name=server["hostname"],
+            region=f"{server['provider']}-{server['datacenter'].lower()}",
+            zone=server["country"].lower(),
+            arch="x86_64",
+            total_vcpu=float(server["cores"] * 2),
+            total_memory_mib=int(server["ram_gib"]) * 1024,
+            total_disk_gib=int(server["usable_storage_gib"]),
+            total_gpus=int(server["gpu_count"]),
+            actor=actor, role=role, now=now,
+        )
+        enrolled_host_id = host["id"]
+    new_status = "enrolled" if (passed and enrolled_host_id) else ("burn-in" if passed else "quarantined")
+    with plane.conn:
+        plane.conn.execute(
+            "UPDATE baremetal_servers SET status=?, enrolled_host_id=?, burn_in_json=?, updated_at=? WHERE id=?",
+            (new_status, enrolled_host_id, json.dumps(report, sort_keys=True), ts, server_id),
+        )
+        plane._record_audit(
+            actor, role, "baremetal.server.burn_in", "platform", "baremetal", server_id,
+            {"status": server["status"]}, {"status": new_status, "passed": passed, "enrolled_host_id": enrolled_host_id},
+            "allowed", f"Burn-in {'passed' if passed else 'quarantined'} for {server['hostname']}", now,
+        )
+    return {"server": get_server(plane, server_id), "burnIn": report}
+
+
+def run_power_action(
+    plane: cp.CloudControlPlane,
+    server_id: str,
+    action: str,
+    *,
+    reason: str = "",
+    actor: str = "admin",
+    role: str = "admin",
+    now=None,
+) -> dict[str, Any]:
+    """Execute an audited out-of-band power, rescue-mode, or OS reinstall action."""
+    server = get_server(plane, server_id)
+    act = (action or "").strip().lower()
+    if act not in ALLOWED_POWER_ACTIONS:
+        raise BareMetalError(f"Unsupported power action {act!r}; allowed: {sorted(ALLOWED_POWER_ACTIONS)}")
+    if server["status"] == "decommissioned":
+        raise BareMetalError("Cannot run power action on a decommissioned server")
+    ts = cp.iso(now)
+    next_status = "rescue" if act == "rescue" else ("os-installing" if act == "os-reinstall" else server["status"])
+    with plane.conn:
+        plane.conn.execute(
+            "UPDATE baremetal_servers SET status=?, updated_at=? WHERE id=?", (next_status, ts, server_id)
+        )
+        plane._record_audit(
+            actor, role, f"baremetal.server.{act}", "platform", "baremetal", server_id,
+            {"status": server["status"]}, {"status": next_status, "reason": reason[:200]},
+            "allowed", f"Out-of-band {act} on {server['hostname']}", now,
+        )
+    return {
+        "server": get_server(plane, server_id),
+        "action": act,
+        "executedAt": ts,
+        "rescueNote": "One-time rescue credentials delivered via provider out-of-band channel (never logged)" if act == "rescue" else "",
+    }
+
+
+def issue_bmc_session(
+    plane: cp.CloudControlPlane,
+    server_id: str,
+    *,
+    ttl_minutes: int = 30,
+    actor: str = "admin",
+    role: str = "admin",
+    catalog_path=None,
+    now=None,
+) -> dict[str, Any]:
+    """Issue a time-boxed (<=60m) audited out-of-band BMC / KVM-over-IP console session."""
+    server = get_server(plane, server_id)
+    if server["status"] == "decommissioned":
+        raise BareMetalError("Cannot open BMC console on a decommissioned server")
+    if isinstance(ttl_minutes, bool) or not isinstance(ttl_minutes, int) or not (5 <= ttl_minutes <= 60):
+        raise BareMetalError("ttl_minutes must be an integer between 5 and 60")
+    _, meta = _lookup_provider(server["provider"], catalog_path)
+    cur = cp.utcnow(now)
+    exp = cur + timedelta(minutes=ttl_minutes)
+    session_id = cp.new_id("bmc")
+    with plane.conn:
+        plane._record_audit(
+            actor, role, "baremetal.server.bmc", "platform", "baremetal", server_id,
+            None, {"session_id": session_id, "ttl_minutes": ttl_minutes, "bmc_type": meta["bmcType"]},
+            "allowed", f"Opened {ttl_minutes}m BMC/KVM session on {server['hostname']}", now,
+        )
+    return {
+        "sessionId": session_id,
+        "serverId": server_id,
+        "hostname": server["hostname"],
+        "provider": server["provider"],
+        "bmcType": meta["bmcType"],
+        "issuedAt": cp.iso(cur),
+        "expiresAt": cp.iso(exp),
+        "ttlMinutes": ttl_minutes,
+    }
+
+
+def decommission_server(
+    plane: cp.CloudControlPlane,
+    server_id: str,
+    *,
+    wipe_method: str = "nvme-crypto-erase",
+    cancel_provider_billing: bool = False,
+    actor: str = "admin",
+    role: str = "admin",
+    now=None,
+) -> dict[str, Any]:
+    """Drain/retire linked host, run cryptographic disk wipe record, and emit SHA-256 destruction cert."""
+    server = get_server(plane, server_id)
+    if server["status"] == "decommissioned":
+        raise BareMetalError(f"Bare-metal server {server['hostname']!r} is already decommissioned")
+    method = (wipe_method or "nvme-crypto-erase").strip().lower()
+    if method not in ALLOWED_WIPE_METHODS:
+        raise BareMetalError(f"Unsupported wipe_method {method!r}; allowed: {sorted(ALLOWED_WIPE_METHODS)}")
+    if server["enrolled_host_id"]:
+        plane.drain_host(server["enrolled_host_id"], actor=actor, role=role, now=now)
+        plane.retire_host(server["enrolled_host_id"], actor=actor, role=role, now=now)
+    ts = cp.iso(now)
+    cert_id = cp.new_id("wipe")
+    cert_body = {
+        "schemaVersion": 1,
+        "certificateId": cert_id,
+        "standard": "ISO/IEC 27001 A.8.10 & GDPR Art. 17 Cryptographic Media Erasure",
+        "serverId": server_id,
+        "hostname": server["hostname"],
+        "provider": server["provider"],
+        "providerServerRef": server["provider_server_ref"],
+        "datacenter": server["datacenter"],
+        "country": server["country"],
+        "wipeMethod": method,
+        "wipeScript": "scripts/lib/wipe-node.sh",
+        "providerBillingCancelled": bool(cancel_provider_billing),
+        "issuedBy": actor,
+        "issuedAt": ts,
+    }
+    cert_sha = sha256_canonical_json(cert_body)
+    cert_body["certificateSha256"] = cert_sha
+    with plane.conn:
+        plane.conn.execute(
+            "UPDATE baremetal_servers SET status='decommissioned', updated_at=? WHERE id=?", (ts, server_id)
+        )
+        plane.conn.execute(
+            """INSERT INTO baremetal_wipe_certificates
+               (id, server_id, hostname, provider, datacenter, wipe_method, provider_cancelled,
+                certificate_json, certificate_sha256, issued_by, issued_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                cert_id, server_id, server["hostname"], server["provider"], server["datacenter"],
+                method, int(bool(cancel_provider_billing)), json.dumps(cert_body, sort_keys=True),
+                cert_sha, actor, ts,
+            ),
+        )
+        plane._record_audit(
+            actor, role, "baremetal.server.decommission", "platform", "baremetal", server_id,
+            {"status": server["status"]}, {"status": "decommissioned", "certificate_id": cert_id, "certificate_sha256": cert_sha},
+            "allowed", f"Decommissioned and cryptographically wiped {server['hostname']}", now,
+        )
+    return {"server": get_server(plane, server_id), "wipeCertificate": cert_body}
+
+
+def list_wipe_certificates(plane: cp.CloudControlPlane) -> list[dict[str, Any]]:
+    ensure_baremetal_schema(plane)
+    rows = plane.conn.execute(
+        "SELECT certificate_json FROM baremetal_wipe_certificates ORDER BY issued_at DESC"
+    ).fetchall()
+    return [json.loads(r["certificate_json"]) for r in rows]

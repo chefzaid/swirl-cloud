@@ -46,6 +46,7 @@ import cloud_runner_broker  # noqa: E402
 import cloud_runner_cache  # noqa: E402
 import cloud_sleep  # noqa: E402
 import console_governance  # noqa: E402
+import eu_baremetal  # noqa: E402
 import live_webhook_worker  # noqa: E402
 import operator_transparency_log  # noqa: E402
 import partner_branding  # noqa: E402
@@ -76,6 +77,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("cloud_catalog_packages", cloud_catalog_packages.PACKAGE_SCHEMA_SQL),
     ("cloud_runner_broker", cloud_runner_broker.RUNNER_BROKER_SCHEMA_SQL),
     ("cloud_rag", cloud_rag.RAG_SCHEMA),
+    ("eu_baremetal", eu_baremetal.BAREMETAL_SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -129,6 +131,9 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "actions_cache_entries",
     "rag_documents",
     "rag_chunks",
+    "baremetal_provider_accounts",
+    "baremetal_servers",
+    "baremetal_wipe_certificates",
 )
 
 TIMESTAMP_COL_RE = re.compile(
