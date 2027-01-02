@@ -134,7 +134,7 @@ def _audit_writer_iam_policy(writer_iam_policy: dict, failures: list[str]) -> No
         al = act.lower()
         for fl, canonical in forbidden_lower.items():
             if al == fl or fnmatch(fl, al):
-                dangerous_allowed_set.add(act if al != fl else canonical)
+                dangerous_allowed_set.add((canonical, act)[al != fl])
     dangerous_allowed = sorted(dangerous_allowed_set)
     if dangerous_allowed:
         failures.append(f"Writer policy allows destructive/wildcard actions: {', '.join(dangerous_allowed)}")

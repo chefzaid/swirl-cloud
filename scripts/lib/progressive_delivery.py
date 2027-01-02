@@ -264,6 +264,19 @@ def _build_rollout_manifest(
     }
 
 
+def _validate_rollout_runtime_params(pause_duration: str, port: int, replicas: int, strategy: str) -> str:
+    if not isinstance(pause_duration, str) or not DURATION_RE.fullmatch(pause_duration):
+        raise ProgressiveDeliveryError(f"Invalid pause_duration {pause_duration!r}; expected e.g. '30s', '2m', '1h'")
+    if isinstance(port, bool) or int(port) < 1024 or int(port) > 65535:
+        raise ProgressiveDeliveryError("Container port must be unprivileged (1024..65535)")
+    if isinstance(replicas, bool) or int(replicas) < 2:
+        raise ProgressiveDeliveryError("Progressive delivery requires replicas >= 2 for zero-downtime traffic shifting")
+    strat = str(strategy).strip().lower()
+    if strat not in ("canary", "bluegreen"):
+        raise ProgressiveDeliveryError(f"Unsupported strategy {strategy!r}; expected 'canary' or 'bluegreen'")
+    return strat
+
+
 def compile_rollout(
     *,
     app_name: str,
@@ -286,15 +299,7 @@ def compile_rollout(
     img_str = str(image or "").strip()
     if not cv.DIGEST_IMAGE_RE.fullmatch(img_str):
         raise ProgressiveDeliveryError(f"Progressive delivery requires a digest-pinned @sha256 image, got {image!r}")
-    if not isinstance(pause_duration, str) or not DURATION_RE.fullmatch(pause_duration):
-        raise ProgressiveDeliveryError(f"Invalid pause_duration {pause_duration!r}; expected e.g. '30s', '2m', '1h'")
-    if isinstance(port, bool) or int(port) < 1024 or int(port) > 65535:
-        raise ProgressiveDeliveryError("Container port must be unprivileged (1024..65535)")
-    if isinstance(replicas, bool) or int(replicas) < 2:
-        raise ProgressiveDeliveryError("Progressive delivery requires replicas >= 2 for zero-downtime traffic shifting")
-    strat = str(strategy).strip().lower()
-    if strat not in ("canary", "bluegreen"):
-        raise ProgressiveDeliveryError(f"Unsupported strategy {strategy!r}; expected 'canary' or 'bluegreen'")
+    strat = _validate_rollout_runtime_params(pause_duration, port, replicas, strategy)
 
     analysis_tpl = compile_analysis_template(
         app_name=app_name,

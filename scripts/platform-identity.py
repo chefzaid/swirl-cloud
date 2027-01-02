@@ -21,22 +21,28 @@ FIELDS = {
 }
 
 
-def discover():
+def _read_identity_configmap():
     try:
         result = subprocess.run(
             ["kubectl", "--request-timeout=5s", "get", "configmap", "swirl-cloud-identity",
              "-n", "infra", "--ignore-not-found", "-o", "json"],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=True,
         )
-        data = json.loads(result.stdout or "{}").get("data", {})
+        return json.loads(result.stdout or "{}").get("data", {})
     except FileNotFoundError:
-        return {}
+        return None
     except subprocess.CalledProcessError as error:
         if any(message in error.stderr for message in ("NotFound", "localhost:8080", "no configuration has been provided")):
-            return {}
+            return None
         raise RuntimeError("Cannot read installed platform identity; restore cluster access before reconciliation") from None
     except (subprocess.TimeoutExpired, ValueError):
         raise RuntimeError("Cannot read installed platform identity; restore cluster access before reconciliation") from None
+
+
+def discover():
+    data = _read_identity_configmap()
+    if data is None:
+        return {}
     if os.environ.get("PLATFORM_DOMAIN") and data.get("PLATFORM_DOMAIN") != os.environ["PLATFORM_DOMAIN"]:
         data = {}
     values = {key: value for key, value in data.items() if key in FIELDS and isinstance(value, str)}

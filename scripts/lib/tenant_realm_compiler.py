@@ -115,8 +115,7 @@ def compile_client_realm(
 
     realm_id = f"client-{tenant_slug}"
     groups = [{"name": f"access-{app}", "path": f"/access-{app}"} for app in sorted(set(entitled_apps))]
-    for role_name in ("realm-admin", "app-owner", "support-agent"):
-        groups.append({"name": role_name, "path": f"/{role_name}"})
+    groups.extend({"name": r, "path": f"/{r}"} for r in ("realm-admin", "app-owner", "support-agent"))
 
     required_actions = [
         {"alias": "TERMS_AND_CONDITIONS", "name": "IT Charter", "enabled": True, "defaultAction": True},

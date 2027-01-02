@@ -29,6 +29,14 @@ def _finite_nonneg(value: object, label: str) -> float:
     return num
 
 
+def _validate_paid_response_targets(pid: str, rt: dict) -> None:
+    vals = [rt[s] for s in SEVERITIES]
+    if any(v is None for v in vals):
+        raise SupportSlaError(f"Paid plan {pid!r} must define concrete targets for P1-P4")
+    if not (vals[0] <= vals[1] <= vals[2] <= vals[3]):
+        raise SupportSlaError(f"Plan {pid!r} response targets must be non-decreasing P1<=P2<=P3<=P4")
+
+
 def _validate_response_times(pid: str, rt: object, monthly_eur: float) -> None:
     if not isinstance(rt, dict):
         raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes must be a mapping")
@@ -40,11 +48,7 @@ def _validate_response_times(pid: str, rt: object, monthly_eur: float) -> None:
             raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes.{sev} must be a positive integer or null")
     # Paid plans must define monotonic SLA response targets (P1 <= P2 <= P3 <= P4)
     if monthly_eur > 0:
-        vals = [rt[s] for s in SEVERITIES]
-        if any(v is None for v in vals):
-            raise SupportSlaError(f"Paid plan {pid!r} must define concrete targets for P1-P4")
-        if not (vals[0] <= vals[1] <= vals[2] <= vals[3]):
-            raise SupportSlaError(f"Plan {pid!r} response targets must be non-decreasing P1<=P2<=P3<=P4")
+        _validate_paid_response_targets(pid, rt)
 
 
 def _validate_support_plan_entry(plan: object, seen_ids: dict[str, dict]) -> tuple[str, dict]:

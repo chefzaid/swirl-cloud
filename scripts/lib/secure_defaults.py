@@ -214,8 +214,8 @@ def evaluate_secure_defaults(
             "expected": expected,
             "observed": actual,
             "status": status,
-            "decision": decision if status in ("accepted_exception", "expired_exception") else None,
-            "remediation": None if status == "enforced" else spec["remediation"],
+            "decision": (None, decision)[status in ("accepted_exception", "expired_exception")],
+            "remediation": (spec["remediation"], None)[status == "enforced"],
         })
 
     compliant = counts["unrecorded_deviation"] == 0 and counts["expired_exception"] == 0

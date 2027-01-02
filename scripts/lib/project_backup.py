@@ -76,18 +76,19 @@ def build_project_backup_manifest(
 
 
 def _remap_ingress_doc(doc: dict[str, Any], new_host: str, target_ns: str, remapped_hosts: list[str]) -> None:
+    remapped = False
     for rule in doc.get("spec", {}).get("rules", []):
         if rule.get("host", ""):
             rule["host"] = new_host
-            if new_host not in remapped_hosts:
-                remapped_hosts.append(new_host)
+            remapped = True
     for tls in doc.get("spec", {}).get("tls", []):
         if tls.get("hosts"):
             tls["hosts"] = [new_host]
-            if new_host not in remapped_hosts:
-                remapped_hosts.append(new_host)
+            remapped = True
         if tls.get("secretName"):
             tls["secretName"] = f"{target_ns}-tls"
+    if remapped and new_host not in remapped_hosts:
+        remapped_hosts.append(new_host)
 
 
 def _remap_externalsecret_doc(doc: dict[str, Any], sandbox_suffix: str) -> None:

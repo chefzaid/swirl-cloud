@@ -82,10 +82,7 @@ def evaluate_external_target_cluster(
 
     if not has_default_sc or not has_snapshots:
         msg = "Target cluster lacks a default CSI StorageClass or VolumeSnapshotClass (stateful apps & snapshot checkpoints unavailable)"
-        if allow_stateless_only:
-            warnings.append(msg)
-        else:
-            blockers.append(msg)
+        (blockers, warnings)[bool(allow_stateless_only)].append(msg)
     if not has_metrics:
         warnings.append("metrics-server is missing; HPA CPU/memory autoscaling will be unavailable")
 

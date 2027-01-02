@@ -202,7 +202,7 @@ def cloudflare(token, domain):
         if zones and isinstance(zones[0], dict):
             zone = zones[0]
             acct = zone.get("account") if isinstance(zone.get("account"), dict) else {}
-            results.append((PASS if zone.get("status") == "active" else WARN, "Cloudflare zone",
+            results.append(((WARN, PASS)[zone.get("status") == "active"], "Cloudflare zone",
                             f"{domain}: {zone.get('status')} in account {acct.get('name', '?')}"))
         else:
             results.append((INFO, "Cloudflare zone", f"{domain} is not in this account yet; the installer can add it"))

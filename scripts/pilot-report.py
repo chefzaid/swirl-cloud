@@ -244,6 +244,29 @@ def _collect_restore_drill_age_days(kctl, prom, now: datetime) -> int:
     return 999
 
 
+def _default_pilot_kctl(*args: str) -> tuple[int, str]:
+    res = subprocess.run(
+        ["kubectl", "--request-timeout=30s", *args],
+        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
+    )
+    return res.returncode, res.stdout
+
+
+def _default_pilot_prom(kctl, expr: str) -> float | None:
+    qs = urlencode({"query": expr}, quote_via=quote)
+    rc, out = kctl("get", "--raw", f"/api/v1/namespaces/infra/services/prometheus:9090/proxy/api/v1/query?{qs}")
+    if rc != 0 or not out.strip():
+        return None
+    try:
+        res = json.loads(out).get("data", {}).get("result") or []
+        if not res:
+            return None
+        val = float(res[0]["value"][1])
+        return val if math.isfinite(val) else None
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
 def collect_live_pilot_data(
     *,
     partner_name: str,
@@ -259,29 +282,8 @@ def collect_live_pilot_data(
     end_str = window_end or now.strftime("%Y-%m-%d")
     start_str = window_start or (now - timedelta(days=30)).strftime("%Y-%m-%d")
 
-    def _default_kctl(*args: str) -> tuple[int, str]:
-        res = subprocess.run(
-            ["kubectl", "--request-timeout=30s", *args],
-            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
-        )
-        return res.returncode, res.stdout
-
-    def _default_prom(expr: str) -> float | None:
-        qs = urlencode({"query": expr}, quote_via=quote)
-        rc, out = _kctl("get", "--raw", f"/api/v1/namespaces/infra/services/prometheus:9090/proxy/api/v1/query?{qs}")
-        if rc != 0 or not out.strip():
-            return None
-        try:
-            res = json.loads(out).get("data", {}).get("result") or []
-            if not res:
-                return None
-            val = float(res[0]["value"][1])
-            return val if math.isfinite(val) else None
-        except (ValueError, KeyError, IndexError, TypeError):
-            return None
-
-    _kctl = kubectl_runner or _default_kctl
-    _prom = prom_query or _default_prom
+    _kctl = kubectl_runner or _default_pilot_kctl
+    _prom = prom_query or (lambda expr: _default_pilot_prom(_kctl, expr))
 
     all_apps_healthy, first_int, first_prod, deploy_count = _collect_argocd_milestones(_kctl)
     has_evidence = _has_evidence_pack(evidence_dir)

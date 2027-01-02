@@ -286,8 +286,9 @@ def report_capacity(root, explicit, apps_enabled, planned_servers=1, allow_under
             raise SizingError(f"Sizing profile {profile} does not fit after one server fails: choose a smaller "
                               "profile or add capacity (docs/guides/capacity-planning.md#failover-budget).")
         return
+    warn_prefix = ("", "[WARN] ")[bool(allow_undersized)]
     for problem in problems:
-        print(f"{'[WARN] ' if allow_undersized else ''}On this server: {problem}", file=sys.stderr)
+        print(f"{warn_prefix}On this server: {problem}", file=sys.stderr)
     if problems and allow_undersized:
         print(f"[WARN] Sizing profile {profile} does not fit this server; continuing (--allow-undersized-host).", file=sys.stderr)
     elif problems:

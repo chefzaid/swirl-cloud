@@ -123,6 +123,28 @@ def authorize_campaign(
     }
 
 
+def _validate_campaign_counts(
+    sent_count: int, clicked_count: int, reported_count: int, training_completed_count: int,
+) -> None:
+    for label, val in (
+        ("sent_count", sent_count),
+        ("clicked_count", clicked_count),
+        ("reported_count", reported_count),
+        ("training_completed_count", training_completed_count),
+    ):
+        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+            raise SecurityAwarenessError(f"{label} must be a non-negative integer")
+    if sent_count == 0:
+        raise SecurityAwarenessError("sent_count must be > 0 for a completed campaign")
+    for label, val in (
+        ("clicked_count", clicked_count),
+        ("reported_count", reported_count),
+        ("training_completed_count", training_completed_count),
+    ):
+        if val > sent_count:
+            raise SecurityAwarenessError(f"{label} cannot exceed sent_count")
+
+
 def record_campaign_metrics(
     campaign: dict,
     *,
@@ -137,25 +159,7 @@ def record_campaign_metrics(
         raise SecurityAwarenessError("Campaign must be authorized before recording metrics")
     if extra:
         _assert_no_pii_keys(extra)
-
-    for label, val in (
-        ("sent_count", sent_count),
-        ("clicked_count", clicked_count),
-        ("reported_count", reported_count),
-        ("training_completed_count", training_completed_count),
-    ):
-        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
-            raise SecurityAwarenessError(f"{label} must be a non-negative integer")
-
-    if sent_count == 0:
-        raise SecurityAwarenessError("sent_count must be > 0 for a completed campaign")
-    for label, val in (
-        ("clicked_count", clicked_count),
-        ("reported_count", reported_count),
-        ("training_completed_count", training_completed_count),
-    ):
-        if val > sent_count:
-            raise SecurityAwarenessError(f"{label} cannot exceed sent_count")
+    _validate_campaign_counts(sent_count, clicked_count, reported_count, training_completed_count)
 
     result = dict(campaign)
     result["status"] = "completed"

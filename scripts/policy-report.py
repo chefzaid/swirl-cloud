@@ -95,8 +95,7 @@ def namespace_results(namespace, production):
         raise SystemExit(listing.stderr.strip())
     results = []
     for item in json.loads(listing.stdout)["items"]:
-        for field in ("status",):
-            item.pop(field, None)
+        item.pop("status", None)
         item["metadata"].pop("managedFields", None)
         result = kubectl("replace", "--dry-run=server", "-f", "-", stdin=json.dumps(item))
         violations = [m.group(2) for line in result.stderr.splitlines() if (m := WARNING.match(line.strip()))]
