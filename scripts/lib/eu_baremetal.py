@@ -896,6 +896,34 @@ def render_burn_in_collector_script(server: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def build_server_order_payload(
+    plane: cp.CloudControlPlane,
+    server_id: str,
+    *,
+    ssh_public_key: str = "",
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Compile secret-free provider REST order payload & 5-check live readiness preflight."""
+    srv = get_server(plane, server_id)
+    acct = next(i for i in list_provider_accounts(plane, catalog_path=catalog_path)["items"] if i["provider"] == srv["provider"])
+    compiled = bm_adapters.compile_provider_order_payload(srv, ssh_public_key=ssh_public_key, catalog_path=catalog_path)
+    checks = {
+        "vaultBound": bool(acct["vaultBound"]),
+        "euJurisdiction": acct["jurisdiction"] == "EU" and bool(acct["cloudActFree"]),
+        "withinMonthlyBudget": acct["activeMonthlySpendEur"] <= acct["monthlyBudgetEur"],
+        "approvalSatisfied": (srv["monthly_eur"] <= acct["approvalThresholdEur"]) or bool(srv.get("approved_by")),
+        "sshKeyProvided": bool((ssh_public_key or "").strip()),
+    }
+    compiled.update({
+        "serverId": server_id,
+        "hostname": srv["hostname"],
+        "preflight": checks,
+        "readyForLiveOrder": all(checks.values()),
+        "payloadSha256": sha256_canonical_json(compiled["request"]),
+    })
+    return compiled
+
+
 def summarize_fleet_finops(plane: cp.CloudControlPlane, *, catalog_path=None) -> dict[str, Any]:
     """Summarize physical EU bare-metal fleet capacity, spend guardrails & sovereignty status."""
     ensure_baremetal_schema(plane)

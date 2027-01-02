@@ -301,3 +301,121 @@ def dispatch_provider_power(
         status, resp = _call_json("POST", f"{base}/zones/{zone}/servers/{ref_q}/reboot", headers, body=b"{}", transport=transport)
         return {"provider": prov, "httpStatus": status, "response": resp}
     return {"provider": prov, "httpStatus": 202, "response": {"accepted": True, "action": action, "serverRef": server_ref}}
+
+
+def _order_payload_ovh(base: str, srv: dict[str, Any], ssh_key: str) -> dict[str, Any]:
+    return {
+        "method": "POST",
+        "endpoint": f"{base}/order/cart",
+        "installEndpoint": f"{base}/dedicated/server/{{serviceName}}/install/start",
+        "authScheme": "OVH-SHA1-Signed (Vault)",
+        "body": {
+            "ovhSubsidiary": "FR",
+            "planCode": srv["sku"],
+            "datacenter": srv["datacenter"],
+            "configuration": {
+                "dedicated_datacenter": srv["datacenter"].lower(),
+                "dedicated_os": srv["os_template"],
+                "hostname": srv["hostname"],
+                "vrack": srv.get("vlan_id") or "",
+                "sshKeyPresent": bool(ssh_key),
+            },
+        },
+    }
+
+
+def _order_payload_scaleway(base: str, srv: dict[str, Any], ssh_key: str) -> dict[str, Any]:
+    return {
+        "method": "POST",
+        "endpoint": f"{base}/zones/{srv['datacenter']}/servers",
+        "authScheme": "X-Auth-Token (Vault)",
+        "body": {
+            "offer_id": srv["sku"],
+            "name": srv["hostname"],
+            "description": f"Swirl Cloud {srv['k3s_role']} ({srv['disk_layout']})",
+            "tags": ["swirl-cloud", srv["k3s_role"]],
+            "install": {"os_id": srv["os_template"], "hostname": srv["hostname"], "ssh_key_configured": bool(ssh_key)},
+            "private_network_id": srv.get("vlan_id") or "",
+        },
+    }
+
+
+def _order_payload_hetzner(base: str, srv: dict[str, Any], ssh_key: str) -> dict[str, Any]:
+    is_auction = "auction" in srv["sku"] or "sb-" in srv["sku"]
+    return {
+        "method": "POST",
+        "endpoint": f"{base}/order/server_market/transaction" if is_auction else f"{base}/order/server/transaction",
+        "authScheme": "HTTP-Basic Robot (Vault)",
+        "body": {
+            "product_id": srv["sku"],
+            "location": srv["datacenter"],
+            "dist": srv["os_template"],
+            "hostname": srv["hostname"],
+            "installimage_recipe": srv["disk_layout"],
+            "vswitch_id": srv.get("vlan_id") or "",
+            "authorized_key_configured": bool(ssh_key),
+        },
+    }
+
+
+def _order_payload_redfish(base: str, srv: dict[str, Any], ssh_key: str) -> dict[str, Any]:
+    return {
+        "method": "POST",
+        "endpoint": f"{base}/Managers/1/VirtualMedia/Cd/Actions/VirtualMedia.InsertMedia",
+        "resetEndpoint": f"{base}/Systems/1/Actions/ComputerSystem.Reset",
+        "authScheme": "DMTF-Redfish-Basic (Vault)",
+        "body": {
+            "Image": f"https://pxe.internal/swirl/{srv['os_template']}.iso",
+            "Inserted": True,
+            "WriteProtected": True,
+            "SwirlBootstrap": {"hostname": srv["hostname"], "diskLayout": srv["disk_layout"], "sshKeyPresent": bool(ssh_key)},
+        },
+    }
+
+
+_ORDER_PAYLOAD_BUILDERS = {
+    "ovhcloud": _order_payload_ovh,
+    "scaleway": _order_payload_scaleway,
+    "hetzner": _order_payload_hetzner,
+    "redfish-byo": _order_payload_redfish,
+}
+
+
+def compile_provider_order_payload(
+    server: dict[str, Any],
+    *,
+    ssh_public_key: str = "",
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Compile a secret-free, protocol-accurate provider REST API order/install payload."""
+    cat = bm_cat.load_catalog(catalog_path)
+    prov = (server.get("provider") or "").strip().lower()
+    if prov not in cat["providers"]:
+        raise ProviderAdapterError(f"Unsupported EU bare-metal provider {prov!r}")
+    meta = cat["providers"][prov]
+    base = meta["apiBaseUrl"].rstrip("/")
+    builder = _ORDER_PAYLOAD_BUILDERS.get(prov)
+    if builder is not None:
+        req = builder(base, server, ssh_public_key)
+    else:
+        req = {
+            "method": "POST",
+            "endpoint": f"{base}/servers",
+            "authScheme": f"Vault ({', '.join(meta['requiredSecretKeys'])})",
+            "body": {
+                "sku": server["sku"],
+                "hostname": server["hostname"],
+                "location": server["datacenter"],
+                "osTemplate": server["os_template"],
+                "diskLayout": server["disk_layout"],
+                "vlanId": server.get("vlan_id") or "",
+                "sshKeyPresent": bool(ssh_public_key),
+            },
+        }
+    return {
+        "provider": prov,
+        "displayName": meta["displayName"],
+        "vaultSecretPath": meta["vaultSecretPath"],
+        "requiredSecretKeys": meta["requiredSecretKeys"],
+        "request": req,
+    }

@@ -128,6 +128,8 @@ def _handle_server_item_get(ctx: RouteContext, handler, server_id: str, action: 
         return bool(handler._send(200, eu_baremetal.render_bootstrap_kit(srv, meta)))
     if action == "burn-in-script":
         return bool(handler._send(200, eu_baremetal.render_burn_in_collector_script(srv)))
+    if action == "order-payload":
+        return bool(handler._send(200, eu_baremetal.build_server_order_payload(ctx.plane, server_id)))
     return False
 
 

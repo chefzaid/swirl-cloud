@@ -975,6 +975,7 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/baremetal/servers": {"get": {"summary": "List provisioned and adopted European bare-metal dedicated servers"}, "post": {"summary": "Dry-run plan, order, or adopt a European bare-metal dedicated server"}},
     "/v1/baremetal/servers/{id}/bootstrap": {"get": {"summary": "Render zero-touch cloud-init, RAID/LUKS, node-enrollment.sh & OpenTofu HCL bootstrap kit"}},
     "/v1/baremetal/servers/{id}/burn-in-script": {"get": {"summary": "Generate read-only SSH hardware burn-in probe script emitting SMART/ECC/KVM/NTP JSON"}},
+    "/v1/baremetal/servers/{id}/order-payload": {"get": {"summary": "Compile secret-free provider REST order payload & 5-check live preflight readiness"}},
     "/v1/baremetal/servers/{id}/burn-in": {"post": {"summary": "Evaluate SMART/ECC/KVM/NTP burn-in gate; auto-enroll on pass or quarantine + emit RMA on fail"}},
     "/v1/baremetal/servers/{id}/power": {"post": {"summary": "Execute audited out-of-band power, rescue-mode, or OS reinstall action"}},
     "/v1/baremetal/servers/{id}/bmc": {"post": {"summary": "Issue a time-boxed (<=60m) audited out-of-band BMC / KVM-over-IP console session"}},
