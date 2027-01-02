@@ -207,29 +207,17 @@ async function _openOverviewHandoverModal() {
 
 function _populateOverviewLiveKpis(liveKpiSlot) {
   Promise.all([
-    apiGetOr("/v1/live/cluster/summary"),
-    apiGetOr("/v1/live/capacity"),
-    apiGetOr("/v1/live/datastores"),
-    apiGetOr("/v1/live/argocd/applications"),
-    apiGetOr("/v1/live/alerts"),
-    apiGetOr("/v1/compliance/live"),
-    apiGetOr("/v1/live/metering"),
-  ]).then(([sum, capRes, dsRes, argoRes, alertsRes, comp, met]) => {
+    "/v1/live/cluster/summary", "/v1/live/capacity", "/v1/live/datastores",
+    "/v1/live/argocd/applications", "/v1/live/alerts", "/v1/compliance/live", "/v1/live/metering",
+  ].map((u) => apiGetOr(u))).then(([sum, capRes, dsRes, argoRes, alertsRes, comp, met]) => {
     liveKpiSlot.textContent = "";
-    const nodes = (sum && sum.nodes) || [];
-    const readyNodes = nodes.filter((n) => n.ready).length;
-    const esList = Array.isArray(sum && sum.externalSecrets) ? sum.externalSecrets : [];
-    const esReady = esList.filter((x) => x.ready).length;
+    const [nodes, esList, apps] = [(sum && sum.nodes) || [], Array.isArray(sum && sum.externalSecrets) ? sum.externalSecrets : [], (argoRes && argoRes.applications) || []];
+    const [readyNodes, esReady, healthyApps] = [nodes.filter((n) => n.ready).length, esList.filter((x) => x.ready).length, apps.filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length];
     const podsCount = (met && met.totals && met.totals.pods) || (sum && sum.counts && sum.counts.podsRunning) || 0;
-    const ct = (capRes && capRes.available && capRes.totals) || null;
-    const dsm = (dsRes && dsRes.available && dsRes.summary) || null;
-    const apps = (argoRes && argoRes.applications) || [];
-    const healthyApps = apps.filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length;
-    const alSum = (alertsRes && alertsRes.available && alertsRes.summary) || null;
+    const [ct, dsm, alSum, mt] = [(capRes && capRes.available && capRes.totals) || null, (dsRes && dsRes.available && dsRes.summary) || null, (alertsRes && alertsRes.available && alertsRes.summary) || null, (met && met.available && met.totals) || null];
     const chkVals = Object.values((comp && comp.checks) || {});
     const chkPass = chkVals.filter((v) => v === 2).length;
     const isoPct = comp && comp.frameworks && comp.frameworks.iso27001 ? Math.round((comp.frameworks.iso27001.passing_ratio || 0) * 100) : null;
-    const mt = (met && met.available && met.totals) ? met.totals : null;
     for (const c of [
       kpiCard("Live Cluster", `${readyNodes}/${nodes.length || 1} Ready`, `${podsCount} live pods · ES ${esList.length ? `${esReady}/${esList.length}` : "—"}`),
       kpiCard("Server Headroom", ct ? `${ct.cpuRequestPct}% CPU · ${ct.memoryRequestPct}% RAM` : "—", ct ? `${ct.activePods}/${ct.allocatablePods} pods · ${ct.headroomStatus}` : "Node capacity budget"),

@@ -17,33 +17,23 @@ function svgEl(tag, attrs, ...children) {
 
 function _renderTopologyDepGraph(slot, liveGraph) {
   if (!liveGraph || !liveGraph.available || !(liveGraph.edges || []).length) return;
-  const gs = liveGraph.summary || {};
-  const allEdges = liveGraph.edges || [];
+  const [gs, allEdges] = [liveGraph.summary || {}, liveGraph.edges || []];
   const nodeMap = Object.fromEntries((liveGraph.nodes || []).map((n) => [n.id, n]));
   const gNsSet = Array.from(new Set((liveGraph.nodes || []).map((n) => n.namespace).filter(Boolean))).sort();
-  const gNsSel = selStyled("max-width:165px",
-    optEl("", `All namespaces (${allEdges.length} links)`),
-    ...gNsSet.map((n) => optEl(n, n)),
-  );
-  const gSlot = divBox();
+  const [gNsSel, gSlot] = [selStyled("max-width:165px", optEl("", `All namespaces (${allEdges.length} links)`), ...gNsSet.map((n) => optEl(n, n))), divBox()];
   function paintGraph() {
     const nf = gNsSel.value;
     const vis = allEdges.filter((e) => !nf || (nodeMap[e.from] && nodeMap[e.from].namespace === nf));
     gSlot.textContent = "";
     gSlot.appendChild(vis.length ? buildTable(["Namespace", "Source", "Relation", "Target", "Status"], vis.slice(0, 50).map((e) => {
-      const srcN = nodeMap[e.from] || { namespace: "", kind: "", label: e.from, status: "" };
-      const dstN = nodeMap[e.to] || { namespace: "", kind: "", label: e.to, status: "" };
+      const [srcN, dstN] = [nodeMap[e.from] || { namespace: "", kind: "", label: e.from, status: "" }, nodeMap[e.to] || { namespace: "", kind: "", label: e.to, status: "" }];
       return [
-        cellPillMono(srcN.namespace || "—"),
-        cellMono(`${srcN.kind}: ${srcN.label}`),
-        cellPill(e.relation),
-        cellMono(`${dstN.kind}: ${dstN.label}`, true),
-        cellPill(dstN.status || "active", dstN.status === "ready" || dstN.status === "linked" ? "ok" : "warn"),
+        cellPillMono(srcN.namespace || "—"), cellMono(`${srcN.kind}: ${srcN.label}`), cellPill(e.relation),
+        cellMono(`${dstN.kind}: ${dstN.label}`, true), cellPill(dstN.status || "active", dstN.status === "ready" || dstN.status === "linked" ? "ok" : "warn"),
       ];
     })) : cardSub("No live Ingress -> Service -> Deployment edges in this namespace."));
   }
-  gNsSel.addEventListener("change", paintGraph);
-  paintGraph();
+  gNsSel.addEventListener("change", paintGraph); paintGraph();
   slot.appendChild(cardMb(cardHeader(
     `Live Service Dependency Graph (${gs.nodesTotal || 0} nodes · ${gs.edgesTotal || 0} edges)`,
     `${gs.ingresses || 0} HTTPS Ingresses -> ${gs.services || 0} Services -> ${gs.deployments || 0} Deployments.`,
@@ -239,26 +229,17 @@ async function renderTopology(container) {
   container.appendChild(slot);
   try {
     const [peerData, liveCap, liveNp, liveRt, liveDs, liveSvc, liveGraph] = await Promise.all([
-      apiGetOr(`${scopeBase()}/peerings`, { items: [] }),
-      apiGetLive("/v1/live/capacity"),
-      apiGetLive("/v1/live/networkpolicies", { namespaceSummary: [], policies: [] }),
-      apiGetLive("/v1/live/routing", { ingresses: [] }),
-      apiGetLive("/v1/live/datastores", { services: [], summary: {} }),
-      apiGetLive("/v1/live/services", { services: [] }),
+      apiGetOr(`${scopeBase()}/peerings`, { items: [] }), apiGetLive("/v1/live/capacity"),
+      apiGetLive("/v1/live/networkpolicies", { namespaceSummary: [], policies: [] }), apiGetLive("/v1/live/routing", { ingresses: [] }),
+      apiGetLive("/v1/live/datastores", { services: [], summary: {} }), apiGetLive("/v1/live/services", { services: [] }),
       apiGetLive("/v1/live/topology/graph", { summary: {}, nodes: [], edges: [] }),
     ]);
     slot.textContent = "";
     const isLight = state.theme === "light";
     const pal = {
-      strokeMuted: isLight ? "#c4bcd6" : "#3a3548",
-      fillCard: isLight ? "#ffffff" : "#1c1a22",
-      fillVpc: isLight ? "#f0e8fa" : "#251c35",
-      inkMain: isLight ? "#1a181f" : "#f3f2f6",
-      inkSub: isLight ? "#5e5770" : "#a39db3",
-      plum: "#6a33a6",
-      orange: "#e8650f",
-      okColor: isLight ? "#15803d" : "#4ade80",
-      errColor: isLight ? "#b91c1c" : "#f87171",
+      strokeMuted: isLight ? "#c4bcd6" : "#3a3548", fillCard: isLight ? "#ffffff" : "#1c1a22", fillVpc: isLight ? "#f0e8fa" : "#251c35",
+      inkMain: isLight ? "#1a181f" : "#f3f2f6", inkSub: isLight ? "#5e5770" : "#a39db3", plum: "#6a33a6", orange: "#e8650f",
+      okColor: isLight ? "#15803d" : "#4ade80", errColor: isLight ? "#b91c1c" : "#f87171",
     };
     _renderTopologyDepGraph(slot, liveGraph);
     _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal);
@@ -838,10 +819,7 @@ async function _downloadDataActExitBundle(payload) {
 }
 
 function _renderDataActExitCard() {
-  const noticeIn = numInput("30", { min: "1", max: "60" });
-  const transIn = numInput("30", { min: "30", max: "210" });
-  const retIn = numInput("30", { min: "30" });
-  const [exitErr, exitOut] = [divBox(), divBox()];
+  const [noticeIn, transIn, retIn, exitErr, exitOut] = [numInput("30", { min: "1", max: "60" }), numInput("30", { min: "30", max: "210" }), numInput("30", { min: "30" }), divBox(), divBox()];
   const exitPayload = () => ({
     notice_days: Number(noticeIn.value), transition_days: Number(transIn.value), post_exit_retrieval_days: Number(retIn.value),
     switching_fee_eur: 0.0, egress_fee_eur: 0.0, project_id: state.project,
@@ -851,8 +829,7 @@ function _renderDataActExitCard() {
     exitErr,
     formRow(formField("Notice Period (<=60d)", noticeIn), formField("Transition Window (>=30d)", transIn), formField("Post-Exit Retrieval (>=30d)", retIn)),
     btn("Generate SHA-256 Exit Schedule & OpenTofu Export", async () => {
-      exitErr.textContent = "";
-      exitOut.textContent = "";
+      exitErr.textContent = ""; exitOut.textContent = "";
       try {
         const res = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/data-act/exit`, exitPayload());
         const sch = res.schedule;

@@ -1212,14 +1212,9 @@ async function _openVmSerialConsoleModal(res, errSlot) {
     const inputEl = el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true });
     const wsCtrl = _createVmSerialWsController(res, s, protoBadge, termOut, inputEl);
     inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") wsCtrl.sendLine(); });
-    const bodyNode = divBox(el("div", { class: "secret-once" },
-        cellStrong(`Single-use SHA-256 console ticket (expires ${formatDate(s.session.expires_at)} · logged to audit_events):`),
-        codeBox(cmd, "margin-top:8px"),
-      ),
-      divStyled("display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:8px",
-        cellStrong("Live KubeVirt Serial WebSocket Stream"),
-        protoBadge,
-      ),
+    const bodyNode = divBox(
+      el("div", { class: "secret-once" }, cellStrong(`Single-use SHA-256 console ticket (expires ${formatDate(s.session.expires_at)} · logged to audit_events):`), codeBox(cmd, "margin-top:8px")),
+      toolbarRow("margin-top:12px", cellStrong("Live KubeVirt Serial WebSocket Stream"), protoBadge),
       termOut,
       divStyled("display:flex;gap:8px;margin-top:8px", inputEl, btnSm("Send", wsCtrl.sendLine)),
     );

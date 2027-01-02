@@ -115,18 +115,11 @@ function _buildExternalSecretsSyncSection(eso, esList) {
 function _renderLiveIdentityVaultCard(liveKeySlot) {
   if (!(state.me && (state.me.live_k8s || state.me.live_vault || state.me.live_keycloak))) return;
   Promise.all([
-    apiGetLive("/v1/live/iam/oidc-status", { keys: [] }),
-    apiGetLive("/v1/live/db-access/roles", { roles: [] }),
-    apiGetLive("/v1/live/vault/status", { vault: {}, eso: {}, externalSecrets: [] }),
-    apiGetLive("/v1/live/certificates", { summary: {} }),
+    apiGetLive("/v1/live/iam/oidc-status", { keys: [] }), apiGetLive("/v1/live/db-access/roles", { roles: [] }),
+    apiGetLive("/v1/live/vault/status", { vault: {}, eso: {}, externalSecrets: [] }), apiGetLive("/v1/live/certificates", { summary: {} }),
   ]).then(([oidc, dbr, vst, certs]) => {
     if (!((oidc && oidc.available) || (dbr && dbr.available) || (vst && vst.available) || (certs && certs.available))) return;
-    const jwks = (oidc && oidc.keys) || [];
-    const roles = (dbr && dbr.roles) || [];
-    const vk = (vst && vst.vault) || {};
-    const eso = (vst && vst.eso) || {};
-    const esList = (vst && vst.externalSecrets) || [];
-    const cm = (certs && certs.summary) || {};
+    const [jwks, roles, vk, eso, esList, cm] = [(oidc && oidc.keys) || [], (dbr && dbr.roles) || [], (vst && vst.vault) || {}, (vst && vst.eso) || {}, (vst && vst.externalSecrets) || [], (certs && certs.summary) || {}];
     const vState = vk.sealed === false ? `UNSEALED ${vk.version ? `v${vk.version}` : ""}`.trim() : (vk.sealed === true ? "SEALED" : "Vault KMS");
     liveKeySlot.appendChild(cardMb(
       cardHeader(
@@ -310,16 +303,11 @@ function _filterAuditEvents(items, resFilter, cf, q) {
 function _renderAuditLogCardBody(slot, { data, mode }) {
   const items = data.items || [];
   slot.textContent = "";
-  const qIn = searchInput("Filter actor, action, resource…", "max-width:240px");
   const actCategories = Array.from(new Set(items.map((e) => String(e.action || "").split(".").slice(0, 2).join(".")).filter(Boolean))).sort();
-  const catSel = selStyled("max-width:180px", optEl("", `All actions (${actCategories.length})`), ...actCategories.map((c) => optEl(c, c)));
-  let resFilter = "all";
-  let visibleRows = items;
-  const [resPills, tblSlot] = [filterPills(), divBox()];
+  const [qIn, catSel, resPills, tblSlot] = [searchInput("Filter actor, action, resource…", "max-width:240px"), selStyled("max-width:180px", optEl("", `All actions (${actCategories.length})`), ...actCategories.map((c) => optEl(c, c))), filterPills(), divBox()];
+  let [resFilter, visibleRows] = ["all", items];
   const allowedCnt = items.filter((e) => String(e.result || "").toLowerCase() === "allowed").length;
-  const deniedCnt = items.length - allowedCnt;
-  const uniqActors = new Set(items.map((e) => e.actor).filter(Boolean)).size;
-
+  const [deniedCnt, uniqActors] = [items.length - allowedCnt, new Set(items.map((e) => e.actor).filter(Boolean)).size];
   function paintAudit() {
     visibleRows = _filterAuditEvents(items, resFilter, catSel.value, qIn.value.trim().toLowerCase());
     resPills.textContent = "";
@@ -331,9 +319,7 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
       ? buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"], visibleRows.map(_renderAuditEventRow))
       : emptyState(mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events."));
   }
-  qIn.addEventListener("input", paintAudit);
-  catSel.addEventListener("change", paintAudit);
-  paintAudit();
+  qIn.addEventListener("input", paintAudit); catSel.addEventListener("change", paintAudit); paintAudit();
   slot.appendChild(cardHeader(`Append-Only Audit Log (${items.length} events · scope: ${data.scope || mode})`, "Every live K8s mutation, audited pod exec, Vault DB credential grant, IAM change, and MCP agent call is immutably recorded.", pageActions(
     btnSm("Export JSON", () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(visibleRows, null, 2), "application/json")),
     btnSm("Export CSV", () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""]))),
