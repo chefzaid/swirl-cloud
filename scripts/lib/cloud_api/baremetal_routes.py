@@ -279,6 +279,12 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
             kernel_mirror=(qs.get("kernel_mirror", ["https://boot.example.eu/ipxe"])[0] or "https://boot.example.eu/ipxe").strip(),
             seed_base_url=(qs.get("seed_base_url", ["https://cloud.example.eu/v1/baremetal/seed"])[0] or "https://cloud.example.eu/v1/baremetal/seed").strip(),
         ),
+        "backup-placement": lambda: eu_baremetal.plan_offsite_backup_targets(
+            ctx.plane,
+            retention_days=_qs_int(qs, "retention_days") or 35,
+            storage_multiplier=_qs_opt_float(qs, "storage_multiplier") or 1.5,
+            require_worm=not _qs_bool(qs, "allow_non_worm"),
+        ),
     }
     fn = dispatch.get(sub)
     return bool(handler._send(200, fn())) if fn is not None else False

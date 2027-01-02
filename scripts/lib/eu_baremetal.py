@@ -2024,3 +2024,64 @@ def render_ipxe_netboot_profile(
         "ipxeScript": script,
         "profileSha256": sha256_canonical_json({"profile": prof_key, "mirror": mirror, "script": script}),
     }
+
+
+_EU_BACKUP_TARGETS: tuple[dict[str, Any], ...] = (
+    {"id": "ovh-s3-gra-fr", "provider": "ovhcloud", "displayName": "OVHcloud Object Storage (GRA, FR)", "country": "FR", "endpoint": "https://s3.gra.io.cloud.ovh.net", "eurPerTbMonth": 7.0, "wormObjectLock": True, "protocol": "S3 / Longhorn / Restic"},
+    {"id": "scw-s3-par-fr", "provider": "scaleway", "displayName": "Scaleway Object Storage (fr-par, FR)", "country": "FR", "endpoint": "https://s3.fr-par.scw.cloud", "eurPerTbMonth": 10.0, "wormObjectLock": True, "protocol": "S3 / Longhorn / Restic"},
+    {"id": "hz-s3-fsn-de", "provider": "hetzner", "displayName": "Hetzner Object Storage (FSN1, DE)", "country": "DE", "endpoint": "https://fsn1.your-objectstorage.com", "eurPerTbMonth": 4.99, "wormObjectLock": True, "protocol": "S3 / Longhorn / Restic"},
+    {"id": "hz-box-hel-fi", "provider": "hetzner", "displayName": "Hetzner Storage Box (HEL1, FI)", "country": "FI", "endpoint": "sftp://uXXXXXX.your-storagebox.de:23", "eurPerTbMonth": 3.81, "wormObjectLock": False, "protocol": "Restic / Borg / SFTP"},
+    {"id": "lsw-s3-ams-nl", "provider": "leaseweb", "displayName": "Leaseweb Object Storage (AMS-01, NL)", "country": "NL", "endpoint": "https://s3.eu-central-1.leaseweb.com", "eurPerTbMonth": 6.5, "wormObjectLock": True, "protocol": "S3 / Longhorn / Restic"},
+    {"id": "scw-s3-waw-pl", "provider": "scaleway", "displayName": "Scaleway Object Storage (pl-waw, PL)", "country": "PL", "endpoint": "https://s3.pl-waw.scw.cloud", "eurPerTbMonth": 10.0, "wormObjectLock": True, "protocol": "S3 / Longhorn / Restic"},
+)
+
+
+def _select_backup_target(srv: dict[str, Any], require_worm: bool) -> dict[str, Any]:
+    pool = [t for t in _EU_BACKUP_TARGETS if not require_worm or t["wormObjectLock"]]
+    pool.sort(key=lambda t: (t["provider"] == srv["provider"], t["country"] == srv["country"], t["eurPerTbMonth"]))
+    return pool[0]
+
+
+def plan_offsite_backup_targets(
+    plane: cp.CloudControlPlane,
+    *,
+    retention_days: int = 35,
+    storage_multiplier: float = 1.5,
+    require_worm: bool = True,
+) -> dict[str, Any]:
+    """Recommend anti-correlated 3-2-1-1-0 EU off-site S3/Restic backup targets for each dedicated server."""
+    ensure_baremetal_schema(plane)
+    ret_days = max(7, min(3650, int(retention_days or 35)))
+    mult = max(0.5, min(5.0, float(storage_multiplier or 1.5)))
+    active = [s for s in list_servers(plane, include_decommissioned=False) if s["status"] != "quarantined"]
+    placements = []
+    tot_backup_tb = 0.0
+    tot_monthly_eur = 0.0
+    for srv in sorted(active, key=lambda r: (r["provider"], r["hostname"])):
+        tgt = _select_backup_target(srv, require_worm)
+        usable_tb = max(0.25, round((float(srv.get("usable_storage_gib") or 500) / 1024.0) * mult, 2))
+        est_eur = round(usable_tb * float(tgt["eurPerTbMonth"]), 2)
+        tot_backup_tb += usable_tb
+        tot_monthly_eur += est_eur
+        placements.append({
+            "serverId": srv["id"], "hostname": srv["hostname"],
+            "sourceProvider": srv["provider"], "sourceDatacenter": srv["datacenter"], "sourceCountry": srv["country"],
+            "targetId": tgt["id"], "targetProvider": tgt["provider"], "targetDisplayName": tgt["displayName"],
+            "targetCountry": tgt["country"], "targetEndpoint": tgt["endpoint"], "protocol": tgt["protocol"],
+            "wormObjectLock": tgt["wormObjectLock"],
+            "crossProvider": tgt["provider"] != srv["provider"],
+            "crossCountry": tgt["country"] != srv["country"],
+            "estimatedBackupTb": usable_tb, "estimatedMonthlyEur": est_eur,
+            "longhornBackupTarget": f"s3://swirl-backups-{srv['hostname']}@{tgt['country'].lower()}/" if tgt["wormObjectLock"] else tgt["endpoint"],
+        })
+    cross_all = all(p["crossProvider"] and p["crossCountry"] for p in placements)
+    return {
+        "ruleStandard": "3-2-1-1-0 (Immutable EU Off-Site)",
+        "retentionDays": ret_days, "storageMultiplier": mult, "requireWorm": bool(require_worm),
+        "activeServers": len(placements),
+        "crossProviderAndCountryCompliant": cross_all,
+        "totalEstimatedBackupTb": round(tot_backup_tb, 2),
+        "totalEstimatedMonthlyEur": round(tot_monthly_eur, 2),
+        "placements": placements,
+        "planSha256": sha256_canonical_json({"ret": ret_days, "tb": round(tot_backup_tb, 2), "targets": [p["targetId"] for p in placements]}),
+    }
