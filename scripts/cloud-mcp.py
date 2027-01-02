@@ -257,6 +257,16 @@ _TOOL_SPECS = [
         "description": "Read-only SHA-256 sealed 8-control ISO 27001/NIS2/DORA/GDPR compliance report for the EU bare-metal fleet.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_baremetal_auction_watchlists",
+        "description": "Read-only list of saved EU bare-metal & Hetzner Server Auction deal watchlists.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_baremetal_auction_matches",
+        "description": "Read-only evaluation of saved EU bare-metal auction watchlists ranked by deal score (offline-safe by default).",
+        "inputSchema": {"type": "object", "properties": {"live": {"type": "boolean"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1528,6 +1538,8 @@ class McpServer:
         "swirl_baremetal_compare": lambda self, a: eu_baremetal.compare_offerings_tco(a.get("skus"), months=int(a.get("months") or 12)),
         "swirl_baremetal_tco": lambda self, a: eu_baremetal.compute_fleet_tco(self.plane, months=int(a.get("months") or 12)),
         "swirl_baremetal_compliance_report": lambda self, a: eu_baremetal.build_baremetal_compliance_report(self.plane),
+        "swirl_baremetal_auction_watchlists": lambda self, a: eu_baremetal.list_auction_watchlists(self.plane),
+        "swirl_baremetal_auction_matches": lambda self, a: eu_baremetal.evaluate_auction_watchlists(self.plane, include_live_auction=bool(a.get("live"))),
     }
 
     def _live_readonly_query(self, name, args):

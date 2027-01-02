@@ -757,6 +757,20 @@ def _add_baremetal_parsers(sub):
     tco_p = bm_sub.add_parser("tco", help="Compute active EU dedicated fleet 12m/36m TCO vs hyperscaler equivalent")
     tco_p.add_argument("--months", type=int, default=12)
     bm_sub.add_parser("compliance-report", help="Generate SHA-256 sealed ISO 27001/NIS2/DORA/GDPR bare-metal compliance report")
+    bm_sub.add_parser("watchlists", help="List saved EU bare-metal & Hetzner Server Auction deal watchlists")
+    wla = bm_sub.add_parser("watchlist-add", help="Create or update a bare-metal auction deal watchlist")
+    wla.add_argument("--name", required=True)
+    wla.add_argument("--max-eur", type=float, required=True)
+    wla.add_argument("--min-cores", type=int, default=8)
+    wla.add_argument("--min-ram-gib", type=int, default=64)
+    wla.add_argument("--provider", default="")
+    wla.add_argument("--ecc", action="store_true")
+    wla.add_argument("--gpu", action="store_true")
+    wla.add_argument("--dcs", default="", help="Comma-separated preferred EU datacenters (e.g. FSN1,NBG1)")
+    wld = bm_sub.add_parser("watchlist-delete", help="Delete a bare-metal auction watchlist by ID")
+    wld.add_argument("watchlist_id")
+    am = bm_sub.add_parser("auction-matches", help="Evaluate saved watchlists against EU offerings & optional live Hetzner Auction")
+    am.add_argument("--live", action="store_true")
 
 
 def build_parser():
@@ -1485,6 +1499,16 @@ def _run_remote_baremetal(args, base):
         "ansible-inventory": ("GET", "/v1/baremetal/ansible-inventory", None, {"include_quarantined": "true" if getattr(args, "include_quarantined", False) else None, "ansible_user": getattr(args, "ansible_user", "swirl")}),
         "tco": ("GET", "/v1/baremetal/tco", None, {"months": getattr(args, "months", 12)}),
         "compliance-report": ("GET", "/v1/baremetal/compliance-report", None, None),
+        "watchlists": ("GET", "/v1/baremetal/auction/watchlists", None, None),
+        "auction-matches": ("GET", "/v1/baremetal/auction/matches", None, {"live": "true" if getattr(args, "live", False) else None}),
+        "watchlist-add": ("POST", "/v1/baremetal/auction/watchlists", {
+            "name": getattr(args, "name", ""), "max_monthly_eur": getattr(args, "max_eur", 0.0),
+            "min_cores": getattr(args, "min_cores", 8), "min_ram_gib": getattr(args, "min_ram_gib", 64),
+            "provider": getattr(args, "provider", ""), "require_ecc": getattr(args, "ecc", False),
+            "require_gpu": getattr(args, "gpu", False),
+            "preferred_dcs": [d.strip() for d in str(getattr(args, "dcs", "")).split(",") if d.strip()],
+        }, None),
+        "watchlist-delete": ("DELETE", f"/v1/baremetal/auction/watchlists/{_q(getattr(args, 'watchlist_id', ''))}", None, None),
         "compare": ("POST", "/v1/baremetal/compare", {"skus": [s.strip() for s in str(getattr(args, "skus", "")).split(",") if s.strip()] or None, "months": getattr(args, "months", 12)}, None),
         "recommend": ("POST", "/v1/baremetal/recommend", {"workload_role": getattr(args, "workload_role", ""), "node_count": getattr(args, "nodes", None), "max_total_monthly_eur": getattr(args, "max_total_eur", None), "preferred_country": getattr(args, "country", None)}, None),
         "provision": ("POST", "/v1/baremetal/servers", {
@@ -1743,6 +1767,15 @@ def _run_local_baremetal_read(plane, args):
         "blueprint-plan": lambda: eu_baremetal.plan_cluster_blueprint(plane, args.blueprint, prefix=args.prefix),
         "tco": lambda: eu_baremetal.compute_fleet_tco(plane, months=getattr(args, "months", 12)),
         "compliance-report": lambda: eu_baremetal.build_baremetal_compliance_report(plane),
+        "watchlists": lambda: eu_baremetal.list_auction_watchlists(plane),
+        "auction-matches": lambda: eu_baremetal.evaluate_auction_watchlists(plane, include_live_auction=bool(getattr(args, "live", False))),
+        "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
+            plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,
+            min_ram_gib=args.min_ram_gib, provider=args.provider, require_ecc=args.ecc,
+            require_gpu=args.gpu, preferred_dcs=[d.strip() for d in str(args.dcs).split(",") if d.strip()],
+            actor=args.actor, role=args.role,
+        ),
+        "watchlist-delete": lambda: eu_baremetal.delete_auction_watchlist(plane, args.watchlist_id, actor=args.actor, role=args.role),
         "compare": lambda: eu_baremetal.compare_offerings_tco(
             [s.strip() for s in str(getattr(args, "skus", "")).split(",") if s.strip()] or None,
             months=getattr(args, "months", 12),

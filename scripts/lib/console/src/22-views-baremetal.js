@@ -244,6 +244,27 @@ function _bmOpenTcoBenchmarkModal() {
   load();
 }
 
+function _bmOpenAuctionWatchlistsModal() {
+  const [nameIn, capIn, coresIn, ramIn, dcIn] = [el("input", { class: "input", placeholder: "Rule name (e.g. hetzner-epyc-bargain)", style: "max-width:210px" }), el("input", { class: "input", type: "number", value: "90", style: "max-width:90px" }), el("input", { class: "input", type: "number", value: "8", style: "max-width:80px" }), el("input", { class: "input", type: "number", value: "64", style: "max-width:85px" }), el("input", { class: "input", placeholder: "DCs (FSN1,NBG1)", style: "max-width:130px" })];
+  const outSlot = divText("Loading saved watchlists & scored EU bare-metal deals…");
+  const load = async (live) => {
+    const res = await apiRequest("GET", `/baremetal/auction/matches${live ? "?live=true" : ""}`);
+    outSlot.textContent = "";
+    const top = res.bestDeal ? `${res.bestDeal.sku} (${res.bestDeal.monthlyEur} €/mo, score ${res.bestDeal.dealScore}/100)` : "No matches yet";
+    outSlot.appendChild(kpiRow(kpiCard("Watchlists", String(res.watchlistsEvaluated || 0), "Active rules"), kpiCard("Deals Matched", String(res.totalMatches || 0), `${res.liveAuctionCount || 0} live auction`), kpiCard("Top Deal", top, "Ranked by €/core & ECC")));
+    const rows = (res.results || []).map((r) => [cellStrong(r.watchlist.name), `<= ${r.watchlist.maxMonthlyEur}€ · ${r.watchlist.minCores}C/${r.watchlist.minRamGib}G`, String(r.matchCount), r.matches[0] ? `${r.matches[0].sku} (${r.matches[0].monthlyEur}€, ${r.matches[0].dealScore}/100)` : "—", btnSm("Delete", async () => { await apiRequest("DELETE", `/baremetal/auction/watchlists/${encodeURIComponent(r.watchlist.id)}`); toast("Deleted watchlist", "ok"); load(false); })]);
+    outSlot.appendChild(rows.length ? buildTable(["Watchlist", "Criteria", "Matches", "Best EU Deal", "Action"], rows) : cardSub("No watchlists saved yet — add a target ceiling above to score EU bare-metal & Hetzner Auction deals."));
+  };
+  const addRule = async () => {
+    try {
+      await apiRequest("POST", "/baremetal/auction/watchlists", { name: nameIn.value.trim(), max_monthly_eur: Number(capIn.value || 90), min_cores: Number(coresIn.value || 8), min_ram_gib: Number(ramIn.value || 64), preferred_dcs: dcIn.value.split(",").map((s) => s.trim()).filter(Boolean) });
+      nameIn.value = ""; toast("Saved bare-metal deal watchlist", "ok"); load(false);
+    } catch (e) { toast(String(e.message || e), "err"); }
+  };
+  openModal("EU Bare-Metal & Hetzner Auction Watchlists", divBox(_bmRow([nameIn, capIn, coresIn, ramIn, dcIn, btnSm("+ Save Rule", addRule, "btn btn-sm btn-primary")]), outSlot), [btnSm("Scan Live Hetzner Auction", () => load(true))]);
+  load(false);
+}
+
 function _bmBuildRadarRows(items, provMap, refreshAll) {
   return (items || []).map((o) => [
     divBox(cellStrong(o.sku), cardSub(`${o.providerDisplayName} · ${o.family}${o.auction ? " ★ AUCTION" : ""}`)),
@@ -271,7 +292,7 @@ function _bmRenderRadarTab(slot, provList, refreshAll) {
     tblSlot.textContent = "";
     tblSlot.appendChild(buildTable(["SKU & Hoster", "EU DCs", "Hardware", "Pricing & ETA", "Action"], _bmBuildRadarRows(res.items, provMap, refreshAll)));
   };
-  const bar = _bmRow([provSel, countryIn, gpuSel, sortSel, btnSm("Filter", () => load(false)), btnSm("Fetch Live Hetzner Auction", () => load(true))]);
+  const bar = _bmRow([provSel, countryIn, gpuSel, sortSel, btnSm("Filter", () => load(false)), btnSm("Fetch Live Hetzner Auction", () => load(true)), btnSm("Auction Watchlists", _bmOpenAuctionWatchlistsModal)]);
   slot.appendChild(cardMb(cardHeader("European Metal Radar & Bargain Hunter", "Compare pure physical dedicated servers across 8 sovereign EU hosters — zero hyperscaler VM clouds.", cellPill("100% EU · CLOUD-Act-Free")), bar, tblSlot));
   load(false);
 }
