@@ -142,8 +142,9 @@ def _handle_server_item_route(ctx: RouteContext, handler, method: str, parts: li
     actor, role = _require_bm_admin(principal, allow_operator=True)
     body = handler._read_json()
     if action == "burn-in":
+        metrics = (body, body.get("metrics"))[isinstance(body.get("metrics"), dict)]
         res = eu_baremetal.evaluate_burn_in(
-            ctx.plane, server_id, body.get("metrics") if isinstance(body.get("metrics"), dict) else body,
+            ctx.plane, server_id, metrics,
             auto_enroll=_strict_bool(body, "auto_enroll", True), actor=actor, role=role,
         )
         return bool(handler._send(200, res))
@@ -203,15 +204,17 @@ def _handle_servers_collection(ctx: RouteContext, handler, method: str, parsed, 
     return False
 
 
+def _opt_num(val, conv):
+    return None if (val is None or isinstance(val, bool)) else conv(val)
+
+
 def _handle_recommend_and_topology(ctx: RouteContext, handler, method: str, parts: list[str], principal: dict) -> bool:
     if len(parts) == 3 and parts[2] == "recommend" and method == "POST":
         body = handler._read_json()
-        raw_nodes = body.get("node_count")
-        raw_budget = body.get("max_total_monthly_eur")
         res = bm_cat.recommend_for_workload(
             str(body.get("workload_role") or ""),
-            node_count=int(raw_nodes) if raw_nodes is not None and not isinstance(raw_nodes, bool) else None,
-            max_total_monthly_eur=float(raw_budget) if raw_budget is not None and not isinstance(raw_budget, bool) else None,
+            node_count=_opt_num(body.get("node_count"), int),
+            max_total_monthly_eur=_opt_num(body.get("max_total_monthly_eur"), float),
             preferred_country=str(body.get("preferred_country") or "").strip() or None,
         )
         return bool(handler._send(200, res))
@@ -227,7 +230,7 @@ def _handle_recommend_and_topology(ctx: RouteContext, handler, method: str, part
         return bool(handler._send(200, bm_cat.analyze_topology_resilience(nodes)))
     if len(parts) == 3 and parts[2] == "compare" and method == "POST":
         body = handler._read_json()
-        skus = body.get("skus") if isinstance(body.get("skus"), list) else None
+        skus = (None, body.get("skus"))[isinstance(body.get("skus"), list)]
         return bool(handler._send(200, eu_baremetal.compare_offerings_tco(skus, months=_strict_int(body, "months", 12))))
     return False
 

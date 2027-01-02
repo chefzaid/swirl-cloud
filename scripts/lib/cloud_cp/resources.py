@@ -177,6 +177,19 @@ class ResourcesMixin:
                            None, created, "allowed", "resource queued", now)
         return created, {"id": job_id, "status": "queued"}
 
+    def _find_idempotent_resource(self, org_id, project_id, idempotency_key):
+        existing = self.conn.execute(
+            "SELECT * FROM resources WHERE org_id=? AND project_id=? AND idempotency_key=?",
+            (org_id, project_id, idempotency_key),
+        ).fetchone()
+        if existing is None:
+            return None
+        job = self.conn.execute(
+            "SELECT id, status FROM durable_jobs WHERE resource_id=? ORDER BY created_at DESC LIMIT 1",
+            (existing["id"],),
+        ).fetchone()
+        return self._row_to_resource(existing), (dict(job) if job else None)
+
     def create_resource(self, *, org_id, project_id, kind, name, size="standard", region="eu-west-1",
                         spec=None, tags=None, idempotency_key=None, actor="system", role="developer",
                         tag_scope=None, allowed_actions=None, approval_id=None, now=None):
@@ -200,18 +213,10 @@ class ResourcesMixin:
 
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            if idempotency_key:
-                existing = self.conn.execute(
-                    "SELECT * FROM resources WHERE org_id=? AND project_id=? AND idempotency_key=?",
-                    (org_id, project_id, idempotency_key),
-                ).fetchone()
-                if existing is not None:
-                    job = self.conn.execute(
-                        "SELECT id, status FROM durable_jobs WHERE resource_id=? ORDER BY created_at DESC LIMIT 1",
-                        (existing["id"],),
-                    ).fetchone()
-                    self.conn.execute("COMMIT")
-                    return self._row_to_resource(existing), (dict(job) if job else None)
+            existing_pair = self._find_idempotent_resource(org_id, project_id, idempotency_key) if idempotency_key else None
+            if existing_pair is not None:
+                self.conn.execute("COMMIT")
+                return existing_pair
 
             self._enforce_order_quotas_and_approvals(org_id, project_id, footprint, monthly_eur, actor, approval_id)
             host_id = self._select_resource_host(org_id, project_id, kind, region, size_entry, spec, tags)
@@ -1091,16 +1096,17 @@ class ResourcesMixin:
         size_entry = self._size_entry(before["kind"], before["size"])
         fp = self._footprint(before["kind"], size_entry, before["spec"])
         quota = self.get_quota(before["org_id"], before["project_id"])
-        for metric, limit_key in (
-            ("vcpu", "vcpu"), ("memory_mib", "memory_mib"),
-            ("volume_gib", "volume_gib"), ("bucket_gib", "bucket_gib"),
-            ("public_ips", "public_ips"), ("loadbalancers", "loadbalancers"),
-            ("gpus", "gpus"), ("resources", "resources"),
-        ):
-            if quota["used"][metric] + fp[metric] > quota["limits"][limit_key]:
-                raise QuotaExceededError(
-                    f"Restoring {resource_id!r} exceeds project quota '{limit_key}'"
-                )
+        exceeded = next(
+            (lk for m, lk in (
+                ("vcpu", "vcpu"), ("memory_mib", "memory_mib"),
+                ("volume_gib", "volume_gib"), ("bucket_gib", "bucket_gib"),
+                ("public_ips", "public_ips"), ("loadbalancers", "loadbalancers"),
+                ("gpus", "gpus"), ("resources", "resources"),
+            ) if quota["used"][m] + fp[m] > quota["limits"][lk]),
+            None,
+        )
+        if exceeded is not None:
+            raise QuotaExceededError(f"Restoring {resource_id!r} exceeds project quota '{exceeded}'")
         if quota["used"]["monthly_eur"] + before["monthly_eur"] > quota["limits"]["monthly_ceiling_eur"]:
             raise QuotaExceededError(f"Restoring {resource_id!r} exceeds project monthly EUR ceiling")
 

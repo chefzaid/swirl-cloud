@@ -207,10 +207,11 @@ class ApplicationDelivery:
             sync_policy["syncOptions"] = sync_opts
             reloader_expr = '.spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"'
             ignore_diffs = list(template["spec"].get("ignoreDifferences") or [])
-            for rkind in ("Deployment", "StatefulSet", "DaemonSet"):
-                rule = {"group": "apps", "kind": rkind, "jqPathExpressions": [reloader_expr]}
-                if rule not in ignore_diffs:
-                    ignore_diffs.append(rule)
+            ignore_diffs.extend(
+                rule
+                for rule in ({"group": "apps", "kind": rk, "jqPathExpressions": [reloader_expr]} for rk in ("Deployment", "StatefulSet", "DaemonSet"))
+                if rule not in ignore_diffs
+            )
             app = resource("Application", name, "infra", api="argoproj.io/v1alpha1",
                 spec={**expected, "source": {**source, "targetRevision": revision},
                       "syncPolicy": sync_policy, "ignoreDifferences": ignore_diffs})
@@ -364,10 +365,12 @@ class ApplicationDelivery:
         self.kubectl("rollout", "status", "deployment/" + self.name, "-n", self.namespace, "--timeout=120s")
         # The shared namespace keeps nothing of this project: its old token copy,
         # configuration and job accounts go once the runner runs here.
-        for kind, name in (("secret", self.name), ("configmap", self.name),
-                           *(("serviceaccount", self.name + "-" + lane) for lane in TAGS)):
-            existing = self.get(kind, name, NAMESPACE)
-            if existing:
-                self.require_owned(existing)
-                self.kubectl("delete", kind, name, "-n", NAMESPACE, "--wait=false")
+        legacy_objs = (
+            (kind, name, self.get(kind, name, NAMESPACE))
+            for kind, name in (("secret", self.name), ("configmap", self.name),
+                               *(("serviceaccount", self.name + "-" + lane) for lane in TAGS))
+        )
+        for kind, name, existing in ((k, n, obj) for k, n, obj in legacy_objs if obj):
+            self.require_owned(existing)
+            self.kubectl("delete", kind, name, "-n", NAMESPACE, "--wait=false")
         self.isolate_project(runner_ids)

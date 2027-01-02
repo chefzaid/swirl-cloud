@@ -397,16 +397,20 @@ class GovernanceMixin:
             "updated_at": row["updated_at"] if row else None,
         }
 
+    @staticmethod
+    def _validate_opt_eur_ceiling(val, name: str) -> float | None:
+        if val is None:
+            return None
+        if isinstance(val, bool) or not math.isfinite(float(val)) or float(val) < 0:
+            raise ControlPlaneError(f"{name} must be a finite non-negative number")
+        return float(val)
+
     def set_org_order_policy(self, org_id, *, monthly_ceiling_eur=None, dual_approval_threshold_eur=None,
                              actor="system", role="admin", allowed_actions=None, now=None):
         """Set organization-wide monthly spending ceiling and/or two-person approval threshold (TODO §57)."""
         self._enforce(actor, role, "org_policy.set", org_id, "platform", allowed_actions=allowed_actions, now=now)
-        if monthly_ceiling_eur is not None:
-            if isinstance(monthly_ceiling_eur, bool) or not math.isfinite(float(monthly_ceiling_eur)) or float(monthly_ceiling_eur) < 0:
-                raise ControlPlaneError("monthly_ceiling_eur must be a finite non-negative number")
-        if dual_approval_threshold_eur is not None:
-            if isinstance(dual_approval_threshold_eur, bool) or not math.isfinite(float(dual_approval_threshold_eur)) or float(dual_approval_threshold_eur) < 0:
-                raise ControlPlaneError("dual_approval_threshold_eur must be a finite non-negative number")
+        ceil_v = self._validate_opt_eur_ceiling(monthly_ceiling_eur, "monthly_ceiling_eur")
+        dual_v = self._validate_opt_eur_ceiling(dual_approval_threshold_eur, "dual_approval_threshold_eur")
         before = self.get_org_order_policy(org_id)
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
@@ -418,10 +422,7 @@ class GovernanceMixin:
                      monthly_ceiling_eur=excluded.monthly_ceiling_eur,
                      dual_approval_threshold_eur=excluded.dual_approval_threshold_eur,
                      updated_at=excluded.updated_at""",
-                (org_id,
-                 float(monthly_ceiling_eur) if monthly_ceiling_eur is not None else None,
-                 float(dual_approval_threshold_eur) if dual_approval_threshold_eur is not None else None,
-                 ts),
+                (org_id, ceil_v, dual_v, ts),
             )
             after = self.get_org_order_policy(org_id)
             self._record_audit(actor, role, "org_policy.set", org_id, "platform", org_id,
@@ -600,7 +601,7 @@ class GovernanceMixin:
                 "SELECT * FROM projects_directory WHERE org_id=? AND project_id=?",
                 (org_id, project_id),
             ).fetchone()
-            before = dict(existing) if existing else None
+            before = (existing and dict(existing)) or None
             if existing:
                 self.conn.execute(
                     """UPDATE projects_directory

@@ -62,35 +62,31 @@ def ensure_schema(conn) -> None:
     conn.executescript(AI_USAGE_SCHEMA_SQL)
 
 
+def _read_catalogue_file(cand: Path) -> list[dict] | None:
+    if cand.suffix == ".gz":
+        data = json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))
+        return list(data.get("models") or [])
+    text = cand.read_text(encoding="utf-8")
+    if cand.suffix == ".json":
+        return list((json.loads(text) or {}).get("models") or [])
+    try:
+        import yaml as _yaml  # noqa: PLC0415
+        return list((_yaml.safe_load(text) or {}).get("models") or [])
+    except ImportError:
+        return None
+
+
 def load_model_catalogue(path: Path | str | None = None) -> list[dict]:
     """Load sovereign AI model catalogue from JSON or YAML (stdlib-safe)."""
-    candidates = []
-    if path:
-        candidates.append(Path(path))
+    candidates = [Path(path)] if path else []
     repo_root = Path(__file__).resolve().parents[2]
-    candidates.extend([
-        repo_root / "config" / "ai-models.json",
-        repo_root / "config" / "ai-models.yaml",
-    ])
+    candidates.extend([repo_root / "config" / "ai-models.json", repo_root / "config" / "ai-models.yaml"])
     for cand in candidates:
-        if cand.is_file():
-            if cand.suffix == ".gz":
-                data = json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))
-                return list(data.get("models") or [])
-            text = cand.read_text(encoding="utf-8")
-            if cand.suffix == ".json":
-                data = json.loads(text)
-                return list(data.get("models") or [])
-            try:
-                import yaml as _yaml  # noqa: PLC0415
-                data = _yaml.safe_load(text) or {}
-                return list(data.get("models") or [])
-            except ImportError:
-                continue
-        gz_cand = cand.with_name(cand.name + ".gz")
-        if gz_cand.is_file():
-            data = json.loads(gzip.decompress(gz_cand.read_bytes()).decode("utf-8"))
-            return list(data.get("models") or [])
+        for probe in (cand, cand.with_name(cand.name + ".gz")):
+            if probe.is_file():
+                loaded = _read_catalogue_file(probe)
+                if loaded is not None:
+                    return loaded
     return []
 
 
@@ -234,7 +230,7 @@ class SovereignAiGateway:
     MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
     def _http_json(self, method: str, path: str, body: dict | None = None) -> dict:
-        data = json.dumps(body).encode("utf-8") if body is not None else None
+        data = (body is not None and json.dumps(body).encode("utf-8")) or None
         headers = {"Accept": "application/json"}
         if data is not None:
             headers["Content-Type"] = "application/json"

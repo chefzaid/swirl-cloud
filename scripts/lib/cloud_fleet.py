@@ -97,7 +97,7 @@ def _scan_for_pii(obj, path: str = "") -> None:
             kl = str(k).lower()
             if kl in FORBIDDEN_PII_KEYS:
                 raise FleetError(f"Zero-PII violation: forbidden field {k!r} at {path or 'root'}")
-            _scan_for_pii(v, f"{path}.{k}" if path else str(k))
+            _scan_for_pii(v, (str(k), f"{path}.{k}")[bool(path)])
     elif isinstance(obj, list):
         for idx, item in enumerate(obj):
             _scan_for_pii(item, f"{path}[{idx}]")
@@ -305,26 +305,20 @@ def _collect_installation_issues(
     restore_drill_max_days: int,
     min_compliance_ratio: float,
 ) -> list[str]:
-    issues: list[str] = []
     hb_age = ref_now - _parse_iso(inst["last_heartbeat_at"])
-    if hb_age > timedelta(hours=stale_hours):
-        issues.append(f"stale_heartbeat ({int(hb_age.total_seconds() // 3600)}h old)")
     bkp_age = ref_now - _parse_iso(inst["last_backup_at"])
-    if bkp_age > timedelta(hours=backup_max_hours):
-        issues.append(f"backup_overdue ({int(bkp_age.total_seconds() // 3600)}h old)")
     drill_age = ref_now - _parse_iso(inst["last_restore_drill_at"])
-    if drill_age > timedelta(days=restore_drill_max_days):
-        issues.append(f"restore_drill_overdue ({drill_age.days}d > {restore_drill_max_days}d)")
-    if inst["compliance_pass_ratio"] < min_compliance_ratio:
-        issues.append(f"compliance_below_target ({inst['compliance_pass_ratio']:.2f} < {min_compliance_ratio:.2f})")
-    if inst["active_alerts"] > 0:
-        issues.append(f"active_alerts ({inst['active_alerts']})")
-    if inst["eol_warnings"] > 0:
-        issues.append(f"eol_warnings ({inst['eol_warnings']})")
     maj, minor, _ = _parse_minor_version(inst["release_version"])
-    if maj < cur_maj or (maj == cur_maj and cur_min - minor >= 2):
-        issues.append(f"version_behind_n_minus_1 ({inst['release_version']} vs {current_release})")
-    return issues
+    checks = (
+        (hb_age > timedelta(hours=stale_hours), f"stale_heartbeat ({int(hb_age.total_seconds() // 3600)}h old)"),
+        (bkp_age > timedelta(hours=backup_max_hours), f"backup_overdue ({int(bkp_age.total_seconds() // 3600)}h old)"),
+        (drill_age > timedelta(days=restore_drill_max_days), f"restore_drill_overdue ({drill_age.days}d > {restore_drill_max_days}d)"),
+        (inst["compliance_pass_ratio"] < min_compliance_ratio, f"compliance_below_target ({inst['compliance_pass_ratio']:.2f} < {min_compliance_ratio:.2f})"),
+        (inst["active_alerts"] > 0, f"active_alerts ({inst['active_alerts']})"),
+        (inst["eol_warnings"] > 0, f"eol_warnings ({inst['eol_warnings']})"),
+        (maj < cur_maj or (maj == cur_maj and cur_min - minor >= 2), f"version_behind_n_minus_1 ({inst['release_version']} vs {current_release})"),
+    )
+    return [msg for failed, msg in checks if failed]
 
 
 def fleet_health_report(

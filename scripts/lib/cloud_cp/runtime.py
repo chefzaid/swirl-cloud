@@ -35,10 +35,8 @@ class RuntimeMixin:
             raise ControlPlaneError("allowed_actions must be a list of action names")
         if tag_scope is not None and not isinstance(tag_scope, dict):
             raise ControlPlaneError("tag_scope must be a JSON object")
-        if caller_allowed_actions is not None:
-            caller_set = set(caller_allowed_actions)
-            if allowed_actions is None or not set(allowed_actions).issubset(caller_set):
-                raise AuthorizationError("Cannot mint an API key with broader allowed_actions than the caller")
+        if caller_allowed_actions is not None and (allowed_actions is None or not set(allowed_actions).issubset(set(caller_allowed_actions))):
+            raise AuthorizationError("Cannot mint an API key with broader allowed_actions than the caller")
         if isinstance(expires_days, bool) or not isinstance(expires_days, int) or expires_days < 1 or expires_days > 365:
             raise ControlPlaneError("expires_days must be between 1 and 365")
 
@@ -283,14 +281,17 @@ class RuntimeMixin:
             self.conn.execute("ROLLBACK")
             raise
 
+    def _apply_driver_step(self, job, resource, size_entry):
+        proj_quota = self.get_quota(resource["org_id"], resource["project_id"])["limits"]
+        self.driver.apply(resource, size_entry, quota=proj_quota)
+        if job["operation"] == "migrate" and resource["kind"] == "vm" and hasattr(self.driver, "trigger_live_migration"):
+            self.driver.trigger_live_migration(resource, migration_id=job["id"])
+
     def _execute_job_step(self, step, job, resource, size_entry):
         if step == "validate_dependencies":
             self._validate_dependencies(resource)
         elif step == "apply_driver":
-            proj_quota = self.get_quota(resource["org_id"], resource["project_id"])["limits"]
-            self.driver.apply(resource, size_entry, quota=proj_quota)
-            if job["operation"] == "migrate" and resource["kind"] == "vm" and hasattr(self.driver, "trigger_live_migration"):
-                self.driver.trigger_live_migration(resource, migration_id=job["id"])
+            self._apply_driver_step(job, resource, size_entry)
         elif step == "verify_driver":
             if not self.driver.verify(resource):
                 raise ControlPlaneError(f"Driver did not confirm {resource['id']} ready")
