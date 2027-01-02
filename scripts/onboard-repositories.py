@@ -295,9 +295,10 @@ class API:
         return json.loads(content) if content else None
 
     def call(self, method, path, data=None, missing=False):
+        payload = (data is not None and json.dumps(data).encode()) or None
         request = Request(f"{self.url}/{path}", method=method,
                           headers={**self.headers, "Content-Type": "application/json"},
-                          data=None if data is None else json.dumps(data).encode())
+                          data=payload)
         try:
             with self.opener.open(request, timeout=60) as response:
                 return self._decode_json_response(response, method, path)
@@ -518,9 +519,9 @@ def replicate(repositories, group, public_url):
     if not imported:
         raise ReplicationError("No repositories were successfully imported; fix the reported errors and rerun.")
     deploy_repositories(replicator, deployment_selection(repositories, imported), imported, failures)
-    action = "Found" if gitlab_only() else "Imported and synchronized"
+    action = ("Imported and synchronized", "Found")[bool(gitlab_only())]
     print(f"[INFO] {action} {len(imported)} repository/repositories; {len(set(failures))} need attention.")
-    return 1 if failures else 0
+    return int(bool(failures))
 
 
 if __name__ == "__main__":

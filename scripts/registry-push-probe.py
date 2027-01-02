@@ -91,7 +91,7 @@ def fetch_bearer_token(
         ("service", service),
         ("scope", f"repository:{repository.strip('/')}:pull,push,*"),
     ])
-    sep = "&" if parsed_realm.query else "?"
+    sep = ("?", "&")[bool(parsed_realm.query)]
     token_url = f"{realm}{sep}{query}"
     basic = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
     st, _, body = opener(
@@ -238,10 +238,11 @@ def main(argv=None) -> int:
     if args.as_json:
         print(json.dumps(result, indent=2))
     else:
-        status = "PASS" if result["ok"] else "FAIL"
-        detail = f"digest={result['manifestDigest']}" if result["ok"] else f"error={result['error']}"
+        ok = bool(result["ok"])
+        status = ("FAIL", "PASS")[ok]
+        detail = (f"error={result['error']}", f"digest={result['manifestDigest']}")[ok]
         print(f"[{status}] registry push/pull/delete probe ({result['repository']}, {result['durationSeconds']:.2f}s): {detail}")
-    return 0 if result["ok"] else 1
+    return int(not result["ok"])
 
 
 if __name__ == "__main__":

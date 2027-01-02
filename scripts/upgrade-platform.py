@@ -67,9 +67,9 @@ def validate_upgrade_path(current_version: str, target_version: str) -> dict:
             f"upgrade step-by-step through v{c_maj}.{c_min + 1}.x first (N-1 -> N only)"
         )
     if (c_maj, c_min, c_pat) == (t_maj, t_min, t_pat) and not c_final:
-        kind = "rc-to-ga" if t_final else "rc"
+        kind = ("rc", "rc-to-ga")[bool(t_final)]
     else:
-        kind = "patch" if t_min == c_min else "minor"
+        kind = ("minor", "patch")[t_min == c_min]
     return {
         "current": format_semver(cur),
         "target": format_semver(tgt),
@@ -351,6 +351,23 @@ def build_upgrade_plan(
     return plan
 
 
+def _load_preflight_state(args) -> dict | None:
+    if args.preflight_json:
+        pf_path = Path(args.preflight_json)
+        if pf_path.is_symlink():
+            print(f"ERROR: Refusing symlinked --preflight-json file: {pf_path}", file=sys.stderr)
+            return None
+        try:
+            with pf_path.open("r", encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"ERROR: Failed to read --preflight-json {pf_path}: {exc}", file=sys.stderr)
+            return None
+    if args.live_preflight:
+        return collect_live_preflight()
+    return {"status_ok": True, "last_backup_age_hours": 4.0, "max_node_memory_pct": 55.0, "deprecated_apis": []}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target_version", help="Target Swirl Cloud release version (e.g. v1.4.0 or v1.0.0-rc.1)")
@@ -367,21 +384,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan-only", action="store_true", help="Emit upgrade plan JSON without mutating cluster")
     args = parser.parse_args(argv)
 
-    if args.preflight_json:
-        pf_path = Path(args.preflight_json)
-        if pf_path.is_symlink():
-            print(f"ERROR: Refusing symlinked --preflight-json file: {pf_path}", file=sys.stderr)
-            return 1
-        try:
-            with pf_path.open("r", encoding="utf-8") as fh:
-                state = json.load(fh)
-        except (OSError, json.JSONDecodeError) as exc:
-            print(f"ERROR: Failed to read --preflight-json {pf_path}: {exc}", file=sys.stderr)
-            return 1
-    elif args.live_preflight:
-        state = collect_live_preflight()
-    else:
-        state = {"status_ok": True, "last_backup_age_hours": 4.0, "max_node_memory_pct": 55.0, "deprecated_apis": []}
+    state = _load_preflight_state(args)
+    if state is None:
+        return 1
 
     try:
         bundle_info = None

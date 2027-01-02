@@ -67,9 +67,7 @@ def chunk_text(text: str, *, chunk_words: int = 80, overlap_words: int = 15) -> 
     step = max(1, chunk_words - overlap_words)
     chunks: list[str] = []
     for start in range(0, len(words), step):
-        part = words[start : start + chunk_words]
-        if part:
-            chunks.append(" ".join(part))
+        chunks.append(" ".join(words[start : start + chunk_words]))
         if start + chunk_words >= len(words):
             break
     return chunks
@@ -156,12 +154,11 @@ class RagAclIndex:
 
         q_tokens = _tokenize(question)
         scored: list[tuple[float, dict]] = []
-        for ch in self._chunks:
-            # Strict tenant + ACL pre-filter BEFORE similarity scoring
-            if ch["org_id"] != org_id or ch["project_id"] != project_id:
-                continue
-            if not (ch["allowed_groups"] & ug):
-                continue
+        permitted = (
+            ch for ch in self._chunks
+            if ch["org_id"] == org_id and ch["project_id"] == project_id and (ch["allowed_groups"] & ug)
+        )
+        for ch in permitted:
             score = _cosine(q_tokens, ch["tokens"])
             if score > 0.0:
                 scored.append((score, ch))

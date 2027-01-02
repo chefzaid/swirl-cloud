@@ -194,10 +194,10 @@ def _safe_write_text(path: Path, text: str, label: str) -> None:
 
 
 def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=None):
-    chosen = list(selected) if selected else list(PROOFS.keys())
-    for name in chosen:
-        if name not in PROOFS:
-            raise ValueError(f"Unknown proof {name!r}; available: {sorted(PROOFS)}")
+    chosen = list(selected or PROOFS.keys())
+    unknown = next((name for name in chosen if name not in PROOFS), None)
+    if unknown is not None:
+        raise ValueError(f"Unknown proof {unknown!r}; available: {sorted(PROOFS)}")
 
     results = [PROOFS[name]() for name in chosen]
     all_passed = all(r["passed"] for r in results)
@@ -288,7 +288,7 @@ def _verify_proof_signature(root, root_resolved, manifest, report_path, allowed_
         ln.strip() for ln in Path(allowed_signers).read_text(encoding="utf-8").splitlines()
         if ln.strip() and not ln.strip().startswith("#")
     ]
-    identity = signer_lines[0].split()[0] if signer_lines else ""
+    identity = (signer_lines and signer_lines[0].split()[0]) or ""
     if not identity or identity.startswith("-") or str(sig_path).startswith("-"):
         return "invalid allowed_signers identity or signature path"
     return _run_ssh_verify(allowed_signers, identity, sig_path, report_path)

@@ -206,18 +206,20 @@ def mail_settings():
 
 
 def message(notice, relay, to):
-    service = "the platform" if notice["service"] == "*" else notice["service"]
+    is_all = notice["service"] == "*"
+    svc = notice["service"]
+    service = (svc, "the platform")[is_all]
     when = f"{notice['starts'][:16].replace('T', ' ')} - {notice['ends'][:16].replace('T', ' ')} UTC"
     mail = EmailMessage()
-    mail["Subject"] = f"{'Platform' if notice['service'] == '*' else notice['service']}: {notice['en'][:80]}"
-    mail["From"] = formataddr((relay["name"], relay["sender"])) if relay["name"] else relay["sender"]
+    mail["Subject"] = f"{(svc, 'Platform')[is_all]}: {notice['en'][:80]}"
+    mail["From"] = (relay["sender"], formataddr((relay["name"], relay["sender"])))[bool(relay["name"])]
     mail["To"] = relay["sender"]
     mail["Bcc"] = ", ".join(to)
     body = [f"{service}, {when}:", "", notice["en"]]
     if notice.get("fr"):
-        body += ["", "---", "", f"{'La plateforme' if notice['service'] == '*' else notice['service']}, {when} :", "", notice["fr"]]
+        body += ["", "---", "", f"{(svc, 'La plateforme')[is_all]}, {when} :", "", notice["fr"]]
     if notice.get("de"):
-        body += ["", "---", "", f"{'Die Plattform' if notice['service'] == '*' else notice['service']}, {when}:", "", notice["de"]]
+        body += ["", "---", "", f"{(svc, 'Die Plattform')[is_all]}, {when}:", "", notice["de"]]
     body += ["", "This notice is also on the portal until it ends."]
     mail.set_content("\n".join(body))
     return mail
@@ -279,7 +281,7 @@ def add_notice(args, notices, now):
         raise SystemExit(f"No service {args.service!r} on the portal; use one of: {', '.join(sorted(known))}, or *")
     notice = _build_notice_record(args, starts, ends)
     # Checked before anything is sent or saved.
-    matchers = silence_matchers(args.service, service_origins()) if args.maintenance else None
+    matchers = (args.maintenance and silence_matchers(args.service, service_origins())) or None
     if args.email:
         notice["emailed"] = email_notice(notice)
     if matchers:
