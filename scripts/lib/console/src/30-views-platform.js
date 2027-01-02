@@ -117,11 +117,7 @@ function _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, po
   if (!peerings.length) return;
   const py = wlY + 136;
   svg.appendChild(svgEl("text", { x: 26, y: py + 14, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: `CROSS-PROJECT VPC PEERINGS (${peerings.length})` }));
-  peerings.slice(0, 4).forEach((p, i) => {
-    const px = 26 + i * 240;
-    svg.appendChild(svgEl("rect", { x: px, y: py + 22, width: 226, height: 34, rx: 7, fill: pal.fillCard, stroke: p.status === "active" ? pal.okColor : pal.orange }));
-    svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: pal.inkMain, "font-size": 11, text: `${String(p.direction || "").toUpperCase()} · ${p.status || ""} · ${String(p.target_project_id || p.source_project_id || "").slice(0, 14)}` }));
-  });
+  peerings.slice(0, 4).forEach((p, i) => { const px = 26 + i * 240; svg.appendChild(svgEl("rect", { x: px, y: py + 22, width: 226, height: 34, rx: 7, fill: pal.fillCard, stroke: p.status === "active" ? pal.okColor : pal.orange })); svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: pal.inkMain, "font-size": 11, text: `${String(p.direction || "").toUpperCase()} · ${p.status || ""} · ${String(p.target_project_id || p.source_project_id || "").slice(0, 14)}` })); });
 }
 
 function _placeTopologyProjectRow(svg, items, y, { colW, svgW, fill, borderColor, pal, posMap }) {
@@ -152,8 +148,8 @@ function _drawTopologyProjectBand(svg, svgW, y, h, label, pal) {
 function _buildTopologyProjectSvg(vpcs, edgeNodes, workloads, peerings, pal) {
   const [colW, maxTier] = [210, Math.max(vpcs.length || 1, workloads.length || 1, edgeNodes.length || 1, 3)];
   const [svgW, svgH] = [Math.max(760, maxTier * (colW + 24) + 60), (edgeNodes.length ? 430 : 320) + (peerings.length ? 70 : 0)];
-  const svg = svgEl("svg", { class: "topo-svg", viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": "Project VPC and workload topology map" });
-  const [vpcY, wlY, posMap] = [edgeNodes.length ? 136 : 24, (edgeNodes.length ? 136 : 24) + 126, {}];
+  const [svg, vpcY, posMap] = [svgEl("svg", { class: "topo-svg", viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": "Project VPC and workload topology map" }), edgeNodes.length ? 136 : 24, {}];
+  const wlY = vpcY + 126;
   if (edgeNodes.length) _drawTopologyProjectBand(svg, svgW, 16, 102, "EDGE, GATEWAY & SECURITY GROUPS", pal);
   _drawTopologyProjectBand(svg, svgW, vpcY, 106, "PRIVATE KUBE-OVN VPCS (ISOLATED RFC1918 SUBNETS)", pal);
   _drawTopologyProjectBand(svg, svgW, wlY, 120, "WORKLOADS, DATA SERVICES & STORAGE", pal);
@@ -162,8 +158,7 @@ function _buildTopologyProjectSvg(vpcs, edgeNodes, workloads, peerings, pal) {
   else {
     const gx = Math.floor((svgW - 260) / 2);
     svg.appendChild(svgEl("rect", { x: gx, y: vpcY + 28, width: 260, height: 58, rx: 9, fill: pal.fillVpc, stroke: pal.strokeMuted, "stroke-dasharray": "5 3" }));
-    svg.appendChild(svgEl("text", { x: gx + 130, y: vpcY + 61, "text-anchor": "middle", fill: pal.inkSub, "font-size": 12, text: "Default Project Isolation (no custom VPC)" }));
-    posMap._defaultVpc = { x: gx + 130, topY: vpcY + 28, botY: vpcY + 86 };
+    svg.appendChild(svgEl("text", { x: gx + 130, y: vpcY + 61, "text-anchor": "middle", fill: pal.inkSub, "font-size": 12, text: "Default Project Isolation (no custom VPC)" })); posMap._defaultVpc = { x: gx + 130, topY: vpcY + 28, botY: vpcY + 86 };
   }
   _placeTopologyProjectRow(svg, workloads, wlY + 28, { colW, svgW, fill: pal.fillCard, borderColor: pal.strokeMuted, pal, posMap });
   _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos: vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc, wlY, pal });
@@ -197,13 +192,8 @@ async function renderTopology(container) {
       apiGetLive("/v1/live/topology/graph", { summary: {}, nodes: [], edges: [] }),
     ]);
     slot.textContent = ""; const lt = state.theme === "light";
-    const pal = {
-      strokeMuted: lt ? "#c4bcd6" : "#3a3548", fillCard: lt ? "#ffffff" : "#1c1a22", fillVpc: lt ? "#f0e8fa" : "#251c35",
-      inkMain: lt ? "#1a181f" : "#f3f2f6", inkSub: lt ? "#5e5770" : "#a39db3", plum: "#6a33a6", orange: "#e8650f",
-      okColor: lt ? "#15803d" : "#4ade80", errColor: lt ? "#b91c1c" : "#f87171",
-    };
-    _renderTopologyDepGraph(slot, liveGraph); _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal);
-    _renderTopologyProjectVpcMap(slot, peerData.items || [], pal);
+    const pal = { strokeMuted: lt ? "#c4bcd6" : "#3a3548", fillCard: lt ? "#ffffff" : "#1c1a22", fillVpc: lt ? "#f0e8fa" : "#251c35", inkMain: lt ? "#1a181f" : "#f3f2f6", inkSub: lt ? "#5e5770" : "#a39db3", plum: "#6a33a6", orange: "#e8650f", okColor: lt ? "#15803d" : "#4ade80", errColor: lt ? "#b91c1c" : "#f87171" };
+    _renderTopologyDepGraph(slot, liveGraph); _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal); _renderTopologyProjectVpcMap(slot, peerData.items || [], pal);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
@@ -337,8 +327,7 @@ function renderVpn(container) {
   container.appendChild(pageHeader(t("navVpn"), t("vpnDesc"), "vpn", []));
   const firstVpc = state.resources.find((r) => r.kind === "network");
   const [nameIn, projCidrIn, remoteCidrsIn] = [textInput("", "hq-office"), textInput("", (firstVpc && firstVpc.spec && firstVpc.spec.cidr) || "10.42.0.0/24"), textInput("", "192.168.10.0/24, 192.168.20.0/24")];
-  const [tunnelCidrIn, endpointIn, peerKeyIn] = [textInput("", "169.254.250.0/30"), textInput("", "vpn.office.example:51820"), textInput("44-char base64 X25519 peer public key")];
-  const [listenPortIn, mtuIn, errSlot, outSlot] = [numInput("51820"), numInput("1420"), divBox(), divBox()];
+  const [tunnelCidrIn, endpointIn, peerKeyIn, listenPortIn, mtuIn, errSlot, outSlot] = [textInput("", "169.254.250.0/30"), textInput("", "vpn.office.example:51820"), textInput("44-char base64 X25519 peer public key"), numInput("51820"), numInput("1420"), divBox(), divBox()];
   const compileVpn = (applyLive) => _runVpnCompile(errSlot, outSlot, {
     name: nameIn.value.trim() || "hq-office", project_cidr: projCidrIn.value.trim(), remote_cidrs: remoteCidrsIn.value.split(",").map((s) => s.trim()).filter(Boolean),
     tunnel_cidr: tunnelCidrIn.value.trim(), peer_endpoint: endpointIn.value.trim(), peer_public_key: peerKeyIn.value.trim(),
@@ -441,16 +430,10 @@ async function _openDrainManifestsModal(d) {
     const m = await apiGet(`${scopeBase()}/drains/${encodeURIComponent(d.id)}/manifests`);
     const drainBtns = [btnSm("Copy YAML", () => copyText(m.yaml, "Drain manifests"))];
     if (state.me && state.me.live_k8s) drainBtns.push(btnSm("Apply Live (apps-int)", async () => {
-      try {
-        const ap = await apiRequest("POST", "/v1/live/apply/log-drain", { namespace: "apps-int", manifest: { metadata: { name: d.name }, spec: { endpoint_url: d.endpoint_url, drain_type: d.drain_type }, yaml: m.yaml } });
-        toast(`${ap.action} live log drain ${ap.namespace}/${ap.name}`, "ok"); closeModal();
-      } catch (e) { toast(e.message, "err"); }
+      try { const ap = await apiRequest("POST", "/v1/live/apply/log-drain", { namespace: "apps-int", manifest: { metadata: { name: d.name }, spec: { endpoint_url: d.endpoint_url, drain_type: d.drain_type }, yaml: m.yaml } }); toast(`${ap.action} live log drain ${ap.namespace}/${ap.name}`, "ok"); closeModal(); } catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-primary"));
     if (state.me && state.me.live_gitlab) drainBtns.push(btnSm("Open GitOps MR", async () => {
-      try {
-        const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "log-drain", name: d.name, yaml: m.yaml });
-        toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-      } catch (e) { toast(e.message, "err"); }
+      try { const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "log-drain", name: d.name, yaml: m.yaml }); toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok"); } catch (e) { toast(e.message, "err"); }
     }));
     drainBtns.push(btn(t("close"), closeModal));
     openModal(`Drain Manifests: ${d.name}`, codeBox(m.yaml), drainBtns);
@@ -509,8 +492,7 @@ function _renderTenantAlertsCard() {
 }
 
 function _renderSharedRwxCard() {
-  const [rwxNameIn, rwxSizeIn, rwxOut] = [textInput("shared-media", `${state.project}-shared-media`), numInput("25", { min: "5", max: "2000" }), divBox()];
-  const rwxScSel = selBox(optEl("longhorn-rwx", "longhorn-rwx (NFSv4 Share Manager + Longhorn backup)"), optEl("nas-nfs", "nas-nfs (External NAS NFSv4)"));
+  const [rwxNameIn, rwxSizeIn, rwxOut, rwxScSel] = [textInput("shared-media", `${state.project}-shared-media`), numInput("25", { min: "5", max: "2000" }), divBox(), selBox(optEl("longhorn-rwx", "longhorn-rwx (NFSv4 Share Manager + Longhorn backup)"), optEl("nas-nfs", "nas-nfs (External NAS NFSv4)"))];
   return cardBox(
     cardHeader("Shared ReadWriteMany (RWX) File Volume Manager", null, cellPill("Quota-Checked · Multi-Replica POSIX")),
     formRow(formField("Volume Claim Name", rwxNameIn), formField("Size (GiB)", rwxSizeIn), formField("RWX StorageClass", rwxScSel)),
@@ -518,14 +500,9 @@ function _renderSharedRwxCard() {
       rwxOut.textContent = "";
       try {
         const r = await apiRequest("POST", `${scopeBase()}/volumes/shared-rwx`, { name: rwxNameIn.value.trim(), size_gib: Number(rwxSizeIn.value) || 25, storage_class: rwxScSel.value });
-        rwxOut.appendChild(divStyled("margin-top:10px",
-          actionRow("margin-bottom:8px", cellPill(`Protocol: ${r.protocol}`, "ok"), cellPill(`Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB`), btnSm("Copy PVC YAML", () => copyText(r.yaml, "RWX PVC YAML"))),
-          cardSub(r.advisory, "margin-bottom:6px"),
-          renderCodeBox(r.yaml, "yaml"),
-        ));
+        rwxOut.appendChild(divStyled("margin-top:10px", actionRow("margin-bottom:8px", cellPill(`Protocol: ${r.protocol}`, "ok"), cellPill(`Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB`), btnSm("Copy PVC YAML", () => copyText(r.yaml, "RWX PVC YAML"))), cardSub(r.advisory, "margin-bottom:6px"), renderCodeBox(r.yaml, "yaml")));
       } catch (e) { rwxOut.appendChild(renderActionableError(e)); }
-    }, "btn btn-sm btn-primary"),
-    rwxOut,
+    }, "btn btn-sm btn-primary"), rwxOut,
   );
 }
 
@@ -555,21 +532,17 @@ function _renderVmwareMigrationResult(outSlot, res) {
   outSlot.appendChild(kpiGridStyled("margin-top:12px",
     kpiCard("Total VMs", String(res.vm_count), `${res.linux_vm_count} Linux · ${res.windows_vm_count} Windows`),
     kpiCard("Fixed Migration Quote", formatEur(res.fixed_migration_fee_eur), `150 ${res.currency || activeCurrency()} Linux / 250 ${res.currency || activeCurrency()} Windows`),
-    kpiCard("Swirl Monthly Hosting", formatEur(res.monthly_hosting_eur), "", null, "color:var(--ok)"),
-    kpiCard("Blockers / Warnings", `${(res.blockers || []).length} / ${(res.warnings || []).length}`),
+    kpiCard("Swirl Monthly Hosting", formatEur(res.monthly_hosting_eur), "", null, "color:var(--ok)"), kpiCard("Blockers / Warnings", `${(res.blockers || []).length} / ${(res.warnings || []).length}`),
   ));
   if ((res.blockers || []).length || (res.warnings || []).length) outSlot.appendChild(cardBox(cardHeader("Pre-Migration Audit Findings"),
     ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), divText(b))),
     ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, cellStrong("Warning: "), spanText(w))),
   ));
   outSlot.appendChild(cardBox(cardHeader("VM Size Mapping & Fixed Quote"), buildTable(["VM", "Guest OS", "Source", "Swirl Size", `Hosting ${res.currency || activeCurrency()}/mo`, "Migration Fee"], (res.vms || []).map((v) => [
-    cellStrong(v.name), cellPill(`${v.os_family}: ${v.guest_os}`, v.os_family === "windows" ? "warn" : "info"),
-    `${v.source_vcpus}c / ${Math.round(v.source_memory_mib / 1024)}G / [${v.source_disks_gib.join("+")}G]`,
+    cellStrong(v.name), cellPill(`${v.os_family}: ${v.guest_os}`, v.os_family === "windows" ? "warn" : "info"), `${v.source_vcpus}c / ${Math.round(v.source_memory_mib / 1024)}G / [${v.source_disks_gib.join("+")}G]`,
     cellMono(v.target_size), formatEur(v.monthly_hosting_eur), formatEur(v.fixed_migration_fee_eur),
   ]))));
-  outSlot.appendChild(cardBox(cardHeader(`Generated KubeVirt VirtualMachine & CDI DataVolume YAML${res.applied ? ` (${res.applied_count} applied live)` : ""}`, null, pageActions(
-    btnSm("Copy YAML", () => copyText(res.yaml || "", "KubeVirt migration YAML")), btnSm("Download YAML", () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml")),
-  )), codeBox(res.yaml || "")));
+  outSlot.appendChild(cardBox(cardHeader(`Generated KubeVirt VirtualMachine & CDI DataVolume YAML${res.applied ? ` (${res.applied_count} applied live)` : ""}`, null, pageActions(btnSm("Copy YAML", () => copyText(res.yaml || "", "KubeVirt migration YAML")), btnSm("Download YAML", () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml")))), codeBox(res.yaml || "")));
 }
 
 const _VMWARE_SAMPLE_CSV = [
@@ -583,13 +556,10 @@ function renderVmwareMigration(container) {
   container.appendChild(pageHeader(t("navVmware"), t("vmwareDesc"), "vmware", []));
   const csvIn = textArea("", { rows: "7" }); csvIn.value = _VMWARE_SAMPLE_CSV;
   const [nsIn, vcUrlIn, vcSecIn, vcThumbIn, errSlot, outSlot] = [textInput("", `tenant-${state.org}-${state.project}`), textInput("https://vcenter.corp.example (optional for CDI VDDK)"), textInput("vcenter-creds (optional Secret ref)"), textInput("AA:BB:CC:... (optional SHA-1 thumbprint)"), divBox(), divBox()];
-  async function runPlan(applyLive) {
+  const runPlan = async (applyLive) => {
     errSlot.textContent = ""; outSlot.textContent = "";
-    try {
-      const res = await apiRequest("POST", "/migrations/vmware/plan", { org_id: state.org, project_id: state.project, csv_text: csvIn.value, namespace: nsIn.value.trim() || `tenant-${state.org}-${state.project}`, vcenter_url: vcUrlIn.value.trim() || undefined, vcenter_secret_ref: vcSecIn.value.trim() || undefined, vcenter_thumbprint: vcThumbIn.value.trim() || undefined, apply: Boolean(applyLive) });
-      _renderVmwareMigrationResult(outSlot, res); toast(res.applied ? `Applied ${res.applied_count} CDI/KubeVirt migration objects live` : `Planned migration for ${res.vm_count} VMware VMs`, "ok");
-    } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-  }
+    try { const res = await apiRequest("POST", "/migrations/vmware/plan", { org_id: state.org, project_id: state.project, csv_text: csvIn.value, namespace: nsIn.value.trim() || `tenant-${state.org}-${state.project}`, vcenter_url: vcUrlIn.value.trim() || undefined, vcenter_secret_ref: vcSecIn.value.trim() || undefined, vcenter_thumbprint: vcThumbIn.value.trim() || undefined, apply: Boolean(applyLive) }); _renderVmwareMigrationResult(outSlot, res); toast(res.applied ? `Applied ${res.applied_count} CDI/KubeVirt migration objects live` : `Planned migration for ${res.vm_count} VMware VMs`, "ok"); } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+  };
   container.appendChild(cardBox(
     cardHeader("RVTools / vSphere Inventory Input (CSV)", null, cellPill("Linux + Windows VirtIO/UEFI/TPM 2.0")), errSlot,
     formRow(formField("Target Kubernetes Namespace", nsIn), formField("vCenter HTTPS URL (optional)", vcUrlIn)),
@@ -612,13 +582,8 @@ async function _openExitProofModal() {
     const res = await apiGet("/v1/live/exit/checklist");
     cachedMd = res.markdown || "";
     const sm = res.summary || {}; eSlot.textContent = "";
-    eSlot.appendChild(kpiRow(
-      kpiCard("Portability Readiness", `${sm.readinessPct ?? 0}%`, `${sm.passed || 0} / ${sm.total || 0} controls passing`),
-      kpiCard("Proof SHA-256", (res.integritySha256 || "").slice(0, 12), "EU Reg. 2023/2854"),
-    ));
-    eSlot.appendChild(buildTable(["Portability Control", "Status", "Live Evidence"], (res.checks || []).map((c) => [
-      cellStrong(c.control), cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : "warn"), cellMonoMd(c.evidence),
-    ])));
+    eSlot.appendChild(kpiRow(kpiCard("Portability Readiness", `${sm.readinessPct ?? 0}%`, `${sm.passed || 0} / ${sm.total || 0} controls passing`), kpiCard("Proof SHA-256", (res.integritySha256 || "").slice(0, 12), "EU Reg. 2023/2854")));
+    eSlot.appendChild(buildTable(["Portability Control", "Status", "Live Evidence"], (res.checks || []).map((c) => [cellStrong(c.control), cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : "warn"), cellMonoMd(c.evidence)])));
   } catch (e) { eSlot.textContent = ""; eSlot.appendChild(renderActionableError(e)); }
 }
 
@@ -820,10 +785,7 @@ function _renderLiveVaultKvCard(slot, envVal, appVal) {
   const loadVaultMeta = () => _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, vMetaSlot });
   const writeVaultKey = async () => {
     vErr.textContent = "";
-    try {
-      const r = await apiRequest("POST", vaultUrl(), { subkey: vSubIn.value.trim() || "app", secrets: { [vKeyIn.value.trim()]: vValIn.value }, patch: true });
-      vValIn.value = ""; vKeyIn.value = ""; toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok"); loadVaultMeta();
-    } catch (e) { vErr.appendChild(renderActionableError(e)); }
+    try { const r = await apiRequest("POST", vaultUrl(), { subkey: vSubIn.value.trim() || "app", secrets: { [vKeyIn.value.trim()]: vValIn.value }, patch: true }); vValIn.value = ""; vKeyIn.value = ""; toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok"); loadVaultMeta(); } catch (e) { vErr.appendChild(renderActionableError(e)); }
   };
   slot.appendChild(cardBox(
     cardHeader("Live HashiCorp Vault KV v2 Backend (Write-Only)", "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads.", cellPill("LIVE VAULT · WRITE-ONLY", "ok")),
@@ -862,24 +824,15 @@ async function _patchLiveConfigMapKey(cmPatchUrl, keySel, value, cmErr, onChange
 }
 
 function _openLiveConfigMapModal(cm, onChanged) {
-  const [keySel, valIn, diffPre, cmErr] = [
-    el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" }),
-    textArea("", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" }),
-    codeBox("", "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px"), divBox(),
-  ];
+  const [keySel, valIn, diffPre, cmErr] = [el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" }), textArea("", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" }), codeBox("", "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px"), divBox()];
   const paintDiff = () => { diffPre.textContent = _formatConfigMapDiffText(cm, keySel.value, valIn.value); };
   keySel.addEventListener("input", paintDiff); valIn.addEventListener("input", paintDiff); paintDiff();
   const cmPatchUrl = `/v1/live/configmaps/${encodeURIComponent(cm.namespace)}/${encodeURIComponent(cm.name)}`;
-  const previewTbl = buildTable(["Key", "Current Value (Click to edit)"], (cm.keys || []).map((k) => [
-    cellMono(k, true), btnSm(String((cm.data && cm.data[k]) || "").slice(0, 60) || "(empty)", () => { keySel.value = k; valIn.value = (cm.data && cm.data[k]) || ""; paintDiff(); }),
-  ]));
+  const previewTbl = buildTable(["Key", "Current Value (Click to edit)"], (cm.keys || []).map((k) => [cellMono(k, true), btnSm(String((cm.data && cm.data[k]) || "").slice(0, 60) || "(empty)", () => { keySel.value = k; valIn.value = (cm.data && cm.data[k]) || ""; paintDiff(); })]));
   openModal(`Live ConfigMap — ${cm.namespace}/${cm.name}`, divBox(cmErr,
     callout("Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above).", "info", "margin-bottom:10px"),
     divStyled("max-height:200px;overflow:auto;margin-bottom:10px", previewTbl), formField("Key Name", keySel), formField("New Value", valIn), diffPre,
-  ), [
-    btn(t("close"), closeModal), btn("Delete Key", () => _patchLiveConfigMapKey(cmPatchUrl, keySel, null, cmErr, onChanged), "btn btn-sm btn-danger"),
-    btn("Save Non-Secret Key Live", () => _patchLiveConfigMapKey(cmPatchUrl, keySel, valIn.value, cmErr, onChanged), "btn btn-primary"),
-  ]);
+  ), [btn(t("close"), closeModal), btn("Delete Key", () => _patchLiveConfigMapKey(cmPatchUrl, keySel, null, cmErr, onChanged), "btn btn-sm btn-danger"), btn("Save Non-Secret Key Live", () => _patchLiveConfigMapKey(cmPatchUrl, keySel, valIn.value, cmErr, onChanged), "btn btn-primary")]);
 }
 
 function _buildConfigMapDriftFamilyDetails(f) {
@@ -1135,21 +1088,14 @@ function _buildSupportGrantRow(g, supBase) {
 }
 
 function _renderSupportAccessCard(slot, supRes) {
-  const grants = supRes.items || [];
-  const [sErr, engIn, tktIn, scopeSel, ttlIn] = [
-    divBox(), textInput("engineer@support.example.eu"), textInput("", "ZAM-2026-1042"),
-    selBox(...["read-only-diagnostics", "cluster-maintenance", "database-recovery"].map((s) => optEl(s, s))), numInput("120", { min: "15", max: "480" }),
-  ];
-  const supBase = `/orgs/${encodeURIComponent(state.org)}/support-access`;
+  const [grants, supBase] = [supRes.items || [], `/orgs/${encodeURIComponent(state.org)}/support-access`];
+  const [sErr, engIn, tktIn, scopeSel, ttlIn] = [divBox(), textInput("engineer@support.example.eu"), textInput("", "ZAM-2026-1042"), selBox(...["read-only-diagnostics", "cluster-maintenance", "database-recovery"].map((s) => optEl(s, s))), numInput("120", { min: "15", max: "480" })];
   slot.appendChild(cardBox(
     cardHeader(`Customer-Approved Support Access Grants (${grants.length})`, null, cellPill("<=8h TTL · Vault/HYOK Excluded · No Self-Approve", "ok")),
     sErr, formRow(formField("Vendor Engineer", engIn), formField("Support Ticket Ref", tktIn), formField("Allowed Scope", scopeSel), formField("TTL Minutes (15-480)", ttlIn)),
     btnSm("Log Support Access Request", async () => {
       sErr.textContent = "";
-      try {
-        await apiRequest("POST", supBase, { vendor_engineer: engIn.value.trim(), ticket_ref: tktIn.value.trim(), scope: scopeSel.value, ttl_minutes: Number(ttlIn.value) || 120 });
-        toast("Support access request logged (awaiting customer-admin approval)", "ok"); renderView();
-      } catch (e) { sErr.appendChild(renderActionableError(e)); }
+      try { await apiRequest("POST", supBase, { vendor_engineer: engIn.value.trim(), ticket_ref: tktIn.value.trim(), scope: scopeSel.value, ttl_minutes: Number(ttlIn.value) || 120 }); toast("Support access request logged (awaiting customer-admin approval)", "ok"); renderView(); } catch (e) { sErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
     grants.length ? divStyled("margin-top:12px", buildTable(["Ticket", "Engineer", "Scope", "TTL", "Status", "Expires", "Actions"], grants.map((g) => _buildSupportGrantRow(g, supBase)))) : cardSub("No vendor support sessions requested for this organization.", "margin-top:10px"),
   ));
@@ -1186,18 +1132,12 @@ function _renderHyokKmsCard(slot, hyokRes) {
   const provSel = selBox(...["vault", "openbao", "hsm-kmip"].map((p) => el("option", { value: p, text: p, selected: bind && bind.provider_type === p ? "selected" : null })));
   const [kmsUrlIn, keyRefIn] = [textInput("", (bind && bind.kms_endpoint) || "https://kms.customer.example.eu/v1/transit"), textInput("", (bind && bind.key_ref) || `kek-${state.org}-prod`)];
   slot.appendChild(cardBox(
-    el("div", { class: "card-header" },
-      el("h3", { class: "card-title" }, spanText(`HYOK External KMS Custody (${state.org})`), bind ? statusPill(bind.status) : cellPill("Platform Vault Managed", "muted")),
-      _buildHyokHeaderActions(bind, hyokBase),
-    ),
+    el("div", { class: "card-header" }, el("h3", { class: "card-title" }, spanText(`HYOK External KMS Custody (${state.org})`), bind ? statusPill(bind.status) : cellPill("Platform Vault Managed", "muted")), _buildHyokHeaderActions(bind, hyokBase)),
     _buildHyokVaultBanner(hyokRes.live_vault_key), hErr,
     formRow(formField("External KMS Provider", provSel), formField("Customer KMS HTTPS Endpoint", kmsUrlIn), formField("Customer KEK Key Reference", keyRefIn)),
     btnSm(bind ? "Update HYOK KMS Binding" : "Bind Customer External KMS (HYOK)", async () => {
       hErr.textContent = "";
-      try {
-        await apiRequest("PUT", hyokBase, { provider_type: provSel.value, kms_endpoint: kmsUrlIn.value.trim(), key_ref: keyRefIn.value.trim() });
-        toast("HYOK KMS binding saved", "ok"); renderView();
-      } catch (e) { hErr.appendChild(renderActionableError(e)); }
+      try { await apiRequest("PUT", hyokBase, { provider_type: provSel.value, kms_endpoint: kmsUrlIn.value.trim(), key_ref: keyRefIn.value.trim() }); toast("HYOK KMS binding saved", "ok"); renderView(); } catch (e) { hErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
   ));
 }
@@ -1210,13 +1150,9 @@ function _renderAuditorBundleCard(slot, orgBase) {
     btn("Generate Read-Only Auditor's Room Bundle", async () => {
       audOut.textContent = t("loading");
       try {
-        const b = await apiRequest("POST", orgBase, {});
-        audOut.textContent = "";
+        const b = await apiRequest("POST", orgBase, {}); audOut.textContent = "";
         const findings = (b.governance && b.governance.findings) || [];
-        audOut.appendChild(divStyled("margin-top:12px",
-          actionRow("margin-bottom:10px", cellPill(findings.length ? `${findings.length} Governance Findings` : "0 Governance Findings (Audit Ready)", findings.length ? "warn" : "ok"), btnSm("Download Auditor's Room JSON", () => downloadFile(`${state.org}-auditor-room.json`, JSON.stringify(b, null, 2), "application/json"), "btn btn-sm btn-ok"), monoSpan(`SHA-256: ${String(b.manifestSha256 || "").slice(0, 20)}...`, "color:var(--muted)")),
-          cardSub(`${b.control_count} mapped controls · Live Prometheus proof included: ${b.live_compliance && b.live_compliance.available ? "Yes" : "Static fallback"}`),
-        ));
+        audOut.appendChild(divStyled("margin-top:12px", actionRow("margin-bottom:10px", cellPill(findings.length ? `${findings.length} Governance Findings` : "0 Governance Findings (Audit Ready)", findings.length ? "warn" : "ok"), btnSm("Download Auditor's Room JSON", () => downloadFile(`${state.org}-auditor-room.json`, JSON.stringify(b, null, 2), "application/json"), "btn btn-sm btn-ok"), monoSpan(`SHA-256: ${String(b.manifestSha256 || "").slice(0, 20)}...`, "color:var(--muted)")), cardSub(`${b.control_count} mapped controls · Live Prometheus proof included: ${b.live_compliance && b.live_compliance.available ? "Yes" : "Static fallback"}`)));
         toast("Auditor's Room evidence bundle generated", "ok");
       } catch (e) { audOut.textContent = ""; audOut.appendChild(renderActionableError(e)); }
     }, "btn btn-primary"), audOut,
@@ -1328,22 +1264,16 @@ async function _generateJmlPlan(fields, jmlOut) {
 }
 
 function _renderJmlLifecycleCard(slot) {
-  const fields = {
+  const [jmlOut, fields] = [divBox(), {
     ev: selBox(optEl("joiner", "Joiner (Onboard across 6 systems)"), optEl("mover", "Mover (Minimal group diff on role change)"), optEl("leaver", "Leaver (Offboard, revoke keys & transfer ownership)")),
-    email: textInput("", "claire.martin@example.eu"),
-    role: selBox(...["engineer", "operations", "sales", "finance", "auditor"].map((r) => optEl(r, r))),
-    newRole: selBox(...["operations", "engineer", "sales", "finance", "auditor"].map((r) => optEl(r, r))),
-    succ: textInput("Successor email (required for Leaver)", "lead@example.eu"),
-  };
-  const jmlOut = divBox();
+    email: textInput("", "claire.martin@example.eu"), role: selBox(...["engineer", "operations", "sales", "finance", "auditor"].map((r) => optEl(r, r))),
+    newRole: selBox(...["operations", "engineer", "sales", "finance", "auditor"].map((r) => optEl(r, r))), succ: textInput("Successor email (required for Leaver)", "lead@example.eu"),
+  }];
   slot.appendChild(cardBox(
     cardHeader("Joiner / Mover / Leaver (JML) Identity Lifecycle Planner", null, cellPill("ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed")),
     formRow(formField("Lifecycle Event", fields.ev), formField("Employee Email", fields.email), formField("Role (or Old Role)", fields.role), formField("New Role (Mover)", fields.newRole)),
     fieldStyled("margin-bottom:10px", "Successor Email (for Leaver ownership transfer)", fields.succ),
-    pageActions(
-      btnSm("Generate Audited JML Action Plan", () => _generateJmlPlan(fields, jmlOut), "btn btn-primary btn-sm"),
-      (state.me && state.me.live_keycloak) ? btn("Execute Live Keycloak Offboarding", () => _openJmlLiveOffboardModal(fields.email.value.trim(), jmlOut), "btn btn-sm btn-danger") : null,
-    ),
+    pageActions(btnSm("Generate Audited JML Action Plan", () => _generateJmlPlan(fields, jmlOut), "btn btn-primary btn-sm"), (state.me && state.me.live_keycloak) ? btn("Execute Live Keycloak Offboarding", () => _openJmlLiveOffboardModal(fields.email.value.trim(), jmlOut), "btn btn-sm btn-danger") : null),
     jmlOut,
   ));
 }
@@ -1351,15 +1281,13 @@ function _renderJmlLifecycleCard(slot) {
 function _renderVaultCredentialAgesCard(slot, credRes) {
   if (!(credRes && credRes.available && (credRes.secrets || []).length)) return;
   const [cSum, cList, cSearch, cSlot] = [credRes.summary || {}, credRes.secrets || [], searchInput("Filter Vault path…", "max-width:220px"), divBox()];
-  function paintCreds() {
-    const q = cSearch.value.trim().toLowerCase();
-    const rows = cList.filter((s) => !q || s.path.toLowerCase().includes(q));
-    cSlot.textContent = "";
-    cSlot.appendChild(buildTable(["Vault Path (Metadata Only)", "Version", "Last Rotated", "Age", "Status"], rows.map((s) => [
+  const paintCreds = () => {
+    const q = cSearch.value.trim().toLowerCase(); cSlot.textContent = "";
+    cSlot.appendChild(buildTable(["Vault Path (Metadata Only)", "Version", "Last Rotated", "Age", "Status"], cList.filter((s) => !q || s.path.toLowerCase().includes(q)).map((s) => [
       cellMono(s.path), s.version != null ? `v${s.version}` : "—", s.lastRotatedIso ? formatDate(s.lastRotatedIso) : "—", s.ageDays != null ? `${s.ageDays}d` : "—",
       cellPill(s.status === "fresh" ? "Fresh (<90d)" : (s.status === "aging" ? "Aging (90-300d)" : "Rotation Due"), s.status === "fresh" ? "pill-ok" : (s.status === "aging" ? "pill-warn" : "pill-err")),
     ])));
-  }
+  };
   cSearch.addEventListener("input", paintCreds); paintCreds();
   slot.appendChild(detailsCard(
     `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)`,
@@ -1434,24 +1362,15 @@ async function _loadManagedTraefikMiddlewares(nsSel, liveSlot) {
 }
 
 function _renderCompiledEdgeMiddlewaresCard(outSlot, r, { isLive, ns, onApplied }) {
-  const middlewares = (r.manifests || []).filter((d) => d && d.kind === "Middleware");
-  const actions = [btnSm("Copy YAML", () => copyText(r.yaml, "Edge rules YAML"))];
-  if (isLive && middlewares.length) {
-    actions.push(btnSm(`Apply ${middlewares.length} Live to ${ns}`, async () => {
-      try {
-        const results = [];
-        for (const mw of middlewares) {
-          const applied = await apiRequest("POST", "/v1/live/apply/middleware", { namespace: ns, manifest: mw });
-          results.push(`${applied.action} ${applied.namespace}/${applied.name}`);
-        }
-        toast(`Applied live: ${results.join(", ")}`, "ok");
-        onApplied();
-      } catch (e) { toast(e.message, "err"); }
-    }, "btn btn-sm btn-primary"));
-  }
-  outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Traefik Edge Middlewares (${(r.manifests || []).length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
-    codeBox(r.yaml || JSON.stringify(r, null, 2)),
-  ));
+  const [middlewares, actions] = [(r.manifests || []).filter((d) => d && d.kind === "Middleware"), [btnSm("Copy YAML", () => copyText(r.yaml, "Edge rules YAML"))]];
+  if (isLive && middlewares.length) actions.push(btnSm(`Apply ${middlewares.length} Live to ${ns}`, async () => {
+    try {
+      const results = [];
+      for (const mw of middlewares) { const ap = await apiRequest("POST", "/v1/live/apply/middleware", { namespace: ns, manifest: mw }); results.push(`${ap.action} ${ap.namespace}/${ap.name}`); }
+      toast(`Applied live: ${results.join(", ")}`, "ok"); onApplied();
+    } catch (e) { toast(e.message, "err"); }
+  }, "btn btn-sm btn-primary"));
+  outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Traefik Edge Middlewares (${(r.manifests || []).length} objects)`, null, el("div", { class: "row-actions" }, ...actions)), codeBox(r.yaml || JSON.stringify(r, null, 2))));
 }
 
 async function _compileDevEdgeRules(fields, { isLive, errSlot, outSlot, onApplied }) {
@@ -1504,10 +1423,7 @@ function _renderDevTabClones(container, errSlot, outSlot) {
 }
 
 function _buildDevJitGrantCard(onGrant) {
-  const granteeIn = textInput("developer@example.eu (must differ from approver)");
-  const reasonIn = textInput("", "Investigate prod latency spike (INC-402)");
-  const jitTtlIn = numInput("60", { min: "5", max: "240" });
-  const jitOut = divBox();
+  const [granteeIn, reasonIn, jitTtlIn, jitOut] = [textInput("developer@example.eu (must differ from approver)"), textInput("", "Investigate prod latency spike (INC-402)"), numInput("60", { min: "5", max: "240" }), divBox()];
   return cardBox(
     cardHeader("1. Issue Production JIT Break-Glass Grant (<=240 min)", null, cellPill("No Self-Approval · Audited", "warn")),
     formRow(formField("Grantee Identity", granteeIn), formField("Reason / Incident ID", reasonIn), formField("TTL Minutes (5-240)", jitTtlIn)),
@@ -1515,12 +1431,9 @@ function _buildDevJitGrantCard(onGrant) {
       jitOut.textContent = "";
       try {
         const r = await apiRequest("POST", `${scopeBase()}/exec/jit-grant`, { grantee: granteeIn.value.trim(), reason: reasonIn.value.trim(), ttl_minutes: Number(jitTtlIn.value) || 60 });
-        onGrant(r.grant);
-        jitOut.appendChild(callout(`Issued JIT Grant ${r.grant.grant_id} for ${r.grant.grantee} until ${r.grant.expires_at}`, "ok", "margin-top:10px"));
-        toast(`Issued prod JIT grant ${r.grant.grant_id}`, "ok");
+        onGrant(r.grant); jitOut.appendChild(callout(`Issued JIT Grant ${r.grant.grant_id} for ${r.grant.grantee} until ${r.grant.expires_at}`, "ok", "margin-top:10px")); toast(`Issued prod JIT grant ${r.grant.grant_id}`, "ok");
       } catch (e) { jitOut.appendChild(renderActionableError(e)); }
-    }, "btn btn-sm btn-primary"),
-    jitOut,
+    }, "btn btn-sm btn-primary"), jitOut,
   );
 }
 
