@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""REST API router for Sovereign European Bare-Metal Dedicated Server Provisioning (TODO §68)."""
+
+from __future__ import annotations
+
+from urllib.parse import parse_qs
+
+import cloud_control_plane as cp
+import eu_baremetal
+import eu_baremetal_catalog as bm_cat
+from cloud_api.common import RouteContext, _strict_bool, _strict_float, _strict_int
+
+
+def _require_bm_admin(principal: dict, *, allow_operator: bool = True) -> tuple[str, str]:
+    actor, role = principal["actor"], principal["role"]
+    if principal.get("org_id"):
+        raise cp.AuthorizationError("Project-scoped API keys cannot manage bare-metal dedicated servers")
+    allowed = ("admin", "owner", "operator") if allow_operator else ("admin", "owner")
+    if role not in allowed:
+        raise cp.AuthorizationError(f"Role {role!r} is not permitted to perform bare-metal mutations")
+    return actor, role
+
+
+def _qs_bool(qs: dict[str, list[str]], key: str) -> bool:
+    return (qs.get(key, [""])[0] or "").strip().lower() in ("1", "true", "yes")
+
+
+def _qs_int(qs: dict[str, list[str]], key: str) -> int:
+    raw = (qs.get(key, [""])[0] or "").strip()
+    if not raw:
+        return 0
+    try:
+        return int(raw)
+    except ValueError:
+        raise eu_baremetal.BareMetalError(f"Invalid integer query param {key}={raw!r}") from None
+
+
+def _qs_opt_float(qs: dict[str, list[str]], key: str) -> float | None:
+    raw = (qs.get(key, [""])[0] or "").strip()
+    if not raw:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        raise eu_baremetal.BareMetalError(f"Invalid numeric query param {key}={raw!r}") from None
+
+
+def _handle_offerings_get(handler, parsed) -> bool:
+    qs = parse_qs(parsed.query)
+    extra: list[dict] = []
+    auction_error = None
+    if _qs_bool(qs, "include_live_auction"):
+        extra, auction_error = bm_cat.fetch_hetzner_auction_offerings(timeout=4)
+    res = bm_cat.search_offerings(
+        provider=(qs.get("provider", [""])[0] or "").strip() or None,
+        country=(qs.get("country", [""])[0] or "").strip() or None,
+        certification=(qs.get("certification", [""])[0] or "").strip() or None,
+        min_cores=_qs_int(qs, "min_cores"),
+        min_ram_gib=_qs_int(qs, "min_ram_gib"),
+        min_storage_gib=_qs_int(qs, "min_storage_gib"),
+        max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
+        require_gpu=_qs_bool(qs, "require_gpu"),
+        require_ecc=_qs_bool(qs, "require_ecc"),
+        zero_setup_only=_qs_bool(qs, "zero_setup_only"),
+        auction_only=_qs_bool(qs, "auction_only"),
+        sort_by=(qs.get("sort_by", ["monthly_eur"])[0] or "monthly_eur").strip(),
+        extra_offerings=extra,
+    )
+    res["liveAuctionCount"] = len(extra)
+    if auction_error:
+        res["liveAuctionWarning"] = auction_error
+    return bool(handler._send(200, res))
+
+
+def _handle_providers_route(ctx: RouteContext, handler, method: str, parts: list[str], principal: dict) -> bool:
+    if len(parts) == 3 and method == "GET":
+        return bool(handler._send(200, eu_baremetal.list_provider_accounts(ctx.plane)))
+    if len(parts) == 4 and method == "PUT":
+        actor, role = _require_bm_admin(principal, allow_operator=False)
+        body = handler._read_json()
+        updated = eu_baremetal.configure_provider_account(
+            ctx.plane,
+            parts[3],
+            label=body.get("label"),
+            monthly_budget_eur=_strict_float(body, "monthly_budget_eur", 1500.0),
+            approval_threshold_eur=_strict_float(body, "approval_threshold_eur", 250.0),
+            default_datacenter=str(body.get("default_datacenter") or ""),
+            default_vlan_id=str(body.get("default_vlan_id") or ""),
+            enabled=_strict_bool(body, "enabled", True),
+            vault_bound=body["vault_bound"] if "vault_bound" in body and isinstance(body["vault_bound"], bool) else None,
+            actor=actor,
+            role=role,
+        )
+        return bool(handler._send(200, {"provider": updated}))
+    return False
+
+
+def _handle_server_item_route(ctx: RouteContext, handler, method: str, parts: list[str], principal: dict) -> bool:
+    server_id, action = parts[3], parts[4]
+    if action == "bootstrap" and method == "GET":
+        srv = eu_baremetal.get_server(ctx.plane, server_id)
+        _, meta = eu_baremetal._lookup_provider(srv["provider"])
+        return bool(handler._send(200, eu_baremetal.render_bootstrap_kit(srv, meta)))
+    if method != "POST":
+        return False
+    actor, role = _require_bm_admin(principal, allow_operator=True)
+    body = handler._read_json()
+    if action == "burn-in":
+        res = eu_baremetal.evaluate_burn_in(
+            ctx.plane, server_id, body.get("metrics") if isinstance(body.get("metrics"), dict) else body,
+            auto_enroll=_strict_bool(body, "auto_enroll", True), actor=actor, role=role,
+        )
+        return bool(handler._send(200, res))
+    if action == "power":
+        res = eu_baremetal.run_power_action(
+            ctx.plane, server_id, str(body.get("action") or ""),
+            reason=str(body.get("reason") or ""), actor=actor, role=role,
+        )
+        return bool(handler._send(200, res))
+    if action == "bmc":
+        res = eu_baremetal.issue_bmc_session(
+            ctx.plane, server_id, ttl_minutes=_strict_int(body, "ttl_minutes", 30), actor=actor, role=role,
+        )
+        return bool(handler._send(200, res))
+    if action == "decommission":
+        actor_d, role_d = _require_bm_admin(principal, allow_operator=False)
+        res = eu_baremetal.decommission_server(
+            ctx.plane, server_id,
+            wipe_method=str(body.get("wipe_method") or "nvme-crypto-erase"),
+            cancel_provider_billing=_strict_bool(body, "cancel_provider_billing", False),
+            actor=actor_d, role=role_d,
+        )
+        return bool(handler._send(200, res))
+    return False
+
+
+def _handle_servers_collection(ctx: RouteContext, handler, method: str, parsed, principal: dict) -> bool:
+    if method == "GET":
+        inc = _qs_bool(parse_qs(parsed.query), "include_decommissioned")
+        items = eu_baremetal.list_servers(ctx.plane, include_decommissioned=inc)
+        return bool(handler._send(200, {"count": len(items), "items": items}))
+    if method == "POST":
+        actor, role = _require_bm_admin(principal, allow_operator=True)
+        body = handler._read_json()
+        res = eu_baremetal.provision_server(
+            ctx.plane,
+            provider=str(body.get("provider") or ""),
+            sku=str(body.get("sku") or ""),
+            hostname=str(body.get("hostname") or ""),
+            datacenter=str(body.get("datacenter") or ""),
+            k3s_role=str(body.get("k3s_role") or "worker"),
+            os_template=str(body.get("os_template") or ""),
+            disk_layout=str(body.get("disk_layout") or "raid1-nvme-luks"),
+            vlan_id=str(body.get("vlan_id") or ""),
+            tenant_slug=str(body.get("tenant_slug") or ""),
+            mode=str(body.get("mode") or "order"),
+            provider_server_ref=str(body.get("provider_server_ref") or ""),
+            approved_by=str(body.get("approved_by") or "").strip() or None,
+            dry_run=_strict_bool(body, "dry_run", False),
+            actor=actor,
+            role=role,
+        )
+        return bool(handler._send(200 if res["dryRun"] else 201, res))
+    return False
+
+
+def _handle_recommend_and_topology(ctx: RouteContext, handler, method: str, parts: list[str], principal: dict) -> bool:
+    if len(parts) == 3 and parts[2] == "recommend" and method == "POST":
+        body = handler._read_json()
+        raw_nodes = body.get("node_count")
+        raw_budget = body.get("max_total_monthly_eur")
+        res = bm_cat.recommend_for_workload(
+            str(body.get("workload_role") or ""),
+            node_count=int(raw_nodes) if raw_nodes is not None and not isinstance(raw_nodes, bool) else None,
+            max_total_monthly_eur=float(raw_budget) if raw_budget is not None and not isinstance(raw_budget, bool) else None,
+            preferred_country=str(body.get("preferred_country") or "").strip() or None,
+        )
+        return bool(handler._send(200, res))
+    if len(parts) == 4 and parts[2] == "topology" and parts[3] == "analyze" and method == "POST":
+        body = handler._read_json()
+        fleet = eu_baremetal.list_servers(ctx.plane, include_decommissioned=False)
+        nodes = [
+            {"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"], "hostname": s["hostname"]}
+            for s in fleet
+        ]
+        if isinstance(body.get("planned"), list):
+            nodes.extend(n for n in body["planned"] if isinstance(n, dict))
+        return bool(handler._send(200, bm_cat.analyze_topology_resilience(nodes)))
+    return False
+
+
+def dispatch_baremetal_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
+    """Dispatch /v1/baremetal/* routes."""
+    if len(parts) < 3 or parts[1] != "baremetal":
+        return False
+    sub = parts[2]
+    if sub == "providers":
+        return _handle_providers_route(ctx, handler, method, parts, principal)
+    if sub == "offerings" and len(parts) == 3 and method == "GET":
+        return _handle_offerings_get(handler, parsed)
+    if sub == "servers":
+        if len(parts) == 3:
+            return _handle_servers_collection(ctx, handler, method, parsed, principal)
+        if len(parts) == 5:
+            return _handle_server_item_route(ctx, handler, method, parts, principal)
+    if sub == "wipe-certificates" and len(parts) == 3 and method == "GET":
+        certs = eu_baremetal.list_wipe_certificates(ctx.plane)
+        return bool(handler._send(200, {"count": len(certs), "items": certs}))
+    return _handle_recommend_and_topology(ctx, handler, method, parts, principal)

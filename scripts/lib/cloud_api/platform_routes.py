@@ -25,6 +25,7 @@ import office_hours
 import oscal
 import partner_branding
 import ssh_ca_broker
+from cloud_api.baremetal_routes import dispatch_baremetal_routes
 from cloud_api.common import RouteContext, _strict_bool, _strict_float, _strict_int
 
 
@@ -623,6 +624,7 @@ _SECTION_HANDLERS = {
     "migrations": _plat_migrations,
     "directory": _plat_directory,
     "hosts": _plat_hosts,
+    "baremetal": dispatch_baremetal_routes,
 }
 
 

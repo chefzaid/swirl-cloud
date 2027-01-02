@@ -96,6 +96,8 @@ DOCS_PYTHON_LIBS = (
     "scripts/lib/cloud_fleet.py",
     "scripts/lib/data_act_exit.py",
     "scripts/lib/env_clone.py",
+    "scripts/lib/eu_baremetal.py",
+    "scripts/lib/eu_baremetal_catalog.py",
     "scripts/lib/jml_lifecycle.py",
     "scripts/lib/live_webhook_worker.py",
     "scripts/lib/operator_transparency_log.py",
@@ -123,6 +125,7 @@ YAML_TO_JSON_CONFIGS = (
 DOCS_YAML_TO_JSON_CONFIGS = (
     ("config/addon-catalogue.yaml", "addon-catalogue.json"),
     ("config/ai-models.yaml", "ai-models.json"),
+    ("config/eu-baremetal-providers.yaml", "eu-baremetal-providers.json"),
     ("config/runtime-support.yaml", "runtime-support.json"),
     ("k8s/files/compliance-controls.yaml", "compliance-controls.json"),
 )
