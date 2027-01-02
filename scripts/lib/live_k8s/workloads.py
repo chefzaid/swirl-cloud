@@ -414,16 +414,10 @@ class WorkloadsMixin:
         raise LiveK8sError(f"ReplicaSet revision #{rev_int} not found for {ns}/{dep}", status_code=404)
 
     def rollback_nonprod_deployment(
-        self,
-        namespace: str,
-        deployment: str,
-        target_revision: int,
-        *,
-        actor: str,
+        self, namespace: str, deployment: str, target_revision: int, *, actor: str,
     ) -> dict[str, Any]:
         """Roll back a non-production Deployment (apps-int/apps-uat only) to the verified container images of a prior ReplicaSet revision."""
-        ns = _valid_name(namespace, "namespace")
-        dep = _valid_name(deployment, "deployment")
+        ns, dep = _valid_name(namespace, "namespace"), _valid_name(deployment, "deployment")
         if ns not in SLEEPABLE_NAMESPACES:
             raise LiveK8sError(
                 f"Direct Deployment rollback is restricted to non-production namespaces ({sorted(SLEEPABLE_NAMESPACES)}); use GitOps Argo CD rollback for {ns!r}",
@@ -434,11 +428,7 @@ class WorkloadsMixin:
             raise LiveK8sError("target_revision must be a positive integer", status_code=400)
         target_ctrs, target_rs = self._find_deployment_revision_containers(ns, dep, rev_int)
         patch = {
-            "metadata": {
-                "annotations": {
-                    "kubernetes.io/change-cause": f"Rolled back to revision #{rev_int} ({target_rs}) by {actor}",
-                }
-            },
+            "metadata": {"annotations": {"kubernetes.io/change-cause": f"Rolled back to revision #{rev_int} ({target_rs}) by {actor}"}},
             "spec": {
                 "template": {
                     "metadata": {
@@ -448,28 +438,19 @@ class WorkloadsMixin:
                             "swirl-cloud.io/rolled-back-at": _utc_now_iso(),
                         }
                     },
-                    "spec": {
-                        "containers": target_ctrs,
-                    },
+                    "spec": {"containers": target_ctrs},
                 }
             },
         }
         updated = self._request(
-            "PATCH",
-            f"/apis/apps/v1/namespaces/{quote(ns)}/deployments/{quote(dep)}",
-            body=patch,
-            content_type="application/strategic-merge-patch+json",
+            "PATCH", f"/apis/apps/v1/namespaces/{quote(ns)}/deployments/{quote(dep)}",
+            body=patch, content_type="application/strategic-merge-patch+json",
         )
         return {
-            "rolledBack": True,
-            "namespace": ns,
-            "deployment": dep,
-            "targetRevision": rev_int,
-            "sourceReplicaSet": target_rs,
-            "containers": target_ctrs,
+            "rolledBack": True, "namespace": ns, "deployment": dep, "targetRevision": rev_int,
+            "sourceReplicaSet": target_rs, "containers": target_ctrs,
             "generation": (updated.get("metadata") or {}).get("generation"),
-            "actor": actor,
-            "rolledBackAt": _utc_now_iso(),
+            "actor": actor, "rolledBackAt": _utc_now_iso(),
         }
 
     def list_platform_workload_health(self) -> dict[str, dict[str, Any]]:

@@ -923,28 +923,18 @@ def _audit_module_template(
 def audit_catalog_against_repo(repo_root: Path) -> dict[str, Any]:
     """Cross-verify all opt-in Helm templates, values.yaml toggles, PSS rules, and licences."""
     values = yaml.safe_load((repo_root / "k8s" / "values.yaml").read_text(encoding="utf-8"))
-    licences_raw = yaml.safe_load(
-        (repo_root / "config" / "third-party-licences.yaml").read_text(encoding="utf-8")
-    )
+    licences_raw = yaml.safe_load((repo_root / "config" / "third-party-licences.yaml").read_text(encoding="utf-8"))
     licence_map: dict[str, tuple[str, str]] = {
         comp["name"]: (comp["licence"], comp.get("customer_use", "allowed"))
         for comp in licences_raw.get("components", [])
     }
-
     errors: list[str] = []
     verified_templates: list[str] = []
     cataloged_templates: set[str] = set()
     workloads_tpl_path = repo_root / "k8s" / "templates" / "_workloads.tpl"
     workloads_tpl_txt = workloads_tpl_path.read_text(encoding="utf-8") if workloads_tpl_path.is_file() else ""
-    pod_sc_partial_ok = (
-        'define "swirl-cloud.restricted-pod-security-context"' in workloads_tpl_txt
-        and "runAsNonRoot: true" in workloads_tpl_txt
-    )
-    ctr_sc_partial_ok = (
-        'define "swirl-cloud.restricted-container-security-context"' in workloads_tpl_txt
-        and "allowPrivilegeEscalation: false" in workloads_tpl_txt
-    )
-
+    pod_sc_partial_ok = 'define "swirl-cloud.restricted-pod-security-context"' in workloads_tpl_txt and "runAsNonRoot: true" in workloads_tpl_txt
+    ctr_sc_partial_ok = 'define "swirl-cloud.restricted-container-security-context"' in workloads_tpl_txt and "allowPrivilegeEscalation: false" in workloads_tpl_txt
     for slug, desc in sorted(BUILTIN_MODULES.items()):
         desc.validate()
         for dep in desc.dependencies:
@@ -960,24 +950,9 @@ def audit_catalog_against_repo(repo_root: Path) -> dict[str, Any]:
         errors.extend(tpl_errors)
         if ok:
             verified_templates.append(desc.helm_template)
-
-    # Ensure no opt-in service template exists under k8s/templates/ without a catalog entry.
-    on_disk = {
-        p.name
-        for p in (repo_root / "k8s" / "templates").glob("*.yaml")
-        if p.name not in INFRASTRUCTURE_MODE_TEMPLATES
-    }
-    errors.extend(
-        f"uncataloged opt-in Helm template: k8s/templates/{tpl}"
-        for tpl in sorted(on_disk - cataloged_templates)
-    )
-
-    return {
-        "ok": not errors,
-        "totalModules": len(BUILTIN_MODULES),
-        "optInTemplatesVerified": len(verified_templates),
-        "errors": errors,
-    }
+    on_disk = {p.name for p in (repo_root / "k8s" / "templates").glob("*.yaml") if p.name not in INFRASTRUCTURE_MODE_TEMPLATES}
+    errors.extend(f"uncataloged opt-in Helm template: k8s/templates/{tpl}" for tpl in sorted(on_disk - cataloged_templates))
+    return {"ok": not errors, "totalModules": len(BUILTIN_MODULES), "optInTemplatesVerified": len(verified_templates), "errors": errors}
 
 
 def catalog_summary() -> dict[str, Any]:

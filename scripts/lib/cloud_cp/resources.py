@@ -315,20 +315,12 @@ class ResourcesMixin:
             raise NotFoundError(f"Resource {resource_id!r} not found")
         before = self._row_to_resource(row)
         self._enforce(actor, role, "resource.update", before["org_id"], before["project_id"],
-                      resource_id=resource_id, tags=before["tags"],
-                      tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
-        old_entry = self._size_entry(before["kind"], before["size"])
-        new_entry = self._size_entry(before["kind"], new_size)
-        old_fp = self._footprint(before["kind"], old_entry)
-        new_fp = self._footprint(before["kind"], new_entry)
+                      resource_id=resource_id, tags=before["tags"], tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
+        old_entry, new_entry = self._size_entry(before["kind"], before["size"]), self._size_entry(before["kind"], new_size)
+        old_fp, new_fp = self._footprint(before["kind"], old_entry), self._footprint(before["kind"], new_entry)
         if new_fp["volume_gib"] < old_fp["volume_gib"]:
-            raise ControlPlaneError(
-                f"Volumes never shrink: {before['size']} ({old_fp['volume_gib']} GiB) -> "
-                f"{new_size} ({new_fp['volume_gib']} GiB)"
-            )
-        new_price = float(new_entry["monthlyEur"])
-        ts = iso(now)
-
+            raise ControlPlaneError(f"Volumes never shrink: {before['size']} ({old_fp['volume_gib']} GiB) -> {new_size} ({new_fp['volume_gib']} GiB)")
+        new_price, ts = float(new_entry["monthlyEur"]), iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self._check_resize_quotas(before, old_fp, new_fp, new_price)
@@ -337,24 +329,15 @@ class ResourcesMixin:
                 "UPDATE resources SET size=?, monthly_eur=?, host_id=?, actual_state='resizing', updated_at=? WHERE id=?",
                 (new_entry["name"], new_price, host_id, ts, resource_id),
             )
+            self.conn.execute("UPDATE metering_intervals SET ended_at=? WHERE resource_id=? AND ended_at IS NULL", (ts, resource_id))
             self.conn.execute(
-                "UPDATE metering_intervals SET ended_at=? WHERE resource_id=? AND ended_at IS NULL",
-                (ts, resource_id),
-            )
-            self.conn.execute(
-                """INSERT INTO metering_intervals
-                   (id, resource_id, org_id, project_id, kind, size, monthly_eur, started_at, ended_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)""",
-                (new_id("mtr"), resource_id, before["org_id"], before["project_id"],
-                 before["kind"], new_entry["name"], new_price, ts),
+                "INSERT INTO metering_intervals (id, resource_id, org_id, project_id, kind, size, monthly_eur, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                (new_id("mtr"), resource_id, before["org_id"], before["project_id"], before["kind"], new_entry["name"], new_price, ts),
             )
             job_id = new_id("job")
             self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, 'resize', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                "INSERT INTO durable_jobs (id, resource_id, operation, step_index, steps_json, status, lease_owner, lease_expires_at, attempts, max_attempts, next_run_at, last_error, created_at, updated_at) "
+                "VALUES (?, ?, 'resize', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)",
                 (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
             )
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())

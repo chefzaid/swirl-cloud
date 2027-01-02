@@ -62,50 +62,32 @@ def _urlopen(req: urllib.request.Request, *, timeout: float, context: ssl.SSLCon
 
 
 def fetch_bearer_token(
-    registry_url: str,
-    repository: str,
-    username: str,
-    password: str,
-    *,
-    timeout: float = 30.0,
-    context: ssl.SSLContext | None = None,
-    opener=_urlopen,
+    registry_url: str, repository: str, username: str, password: str,
+    *, timeout: float = 30.0, context: ssl.SSLContext | None = None, opener=_urlopen,
 ) -> str:
     """Discover the JWT auth realm from /v2/ and exchange Basic credentials for a scoped Bearer token."""
     base = registry_url.rstrip("/")
     st, hdrs, _ = opener(
         urllib.request.Request(f"{base}/v2/", method="GET", headers={"User-Agent": "swirl-cloud-registry-probe"}),
-        timeout=timeout,
-        context=context,
+        timeout=timeout, context=context,
     )
     if st != 401:
         raise RuntimeError(f"Expected 401 challenge from {base}/v2/, got HTTP {st}")
     www_auth = next((v for k, v in hdrs.items() if k.lower() == "www-authenticate"), "")
     challenge = parse_bearer_challenge(www_auth)
-    realm = challenge.get("realm", "")
-    service = challenge.get("service", "")
+    realm, service = challenge.get("realm", ""), challenge.get("service", "")
     parsed_realm = urllib.parse.urlparse(realm)
     if parsed_realm.scheme != "https" or not parsed_realm.hostname or parsed_realm.username or parsed_realm.password:
         raise RuntimeError(f"Registry auth realm must use HTTPS without embedded credentials: {realm!r}")
-    query = urllib.parse.urlencode([
-        ("service", service),
-        ("scope", f"repository:{repository.strip('/')}:pull,push,*"),
-    ])
-    sep = ("?", "&")[bool(parsed_realm.query)]
-    token_url = f"{realm}{sep}{query}"
+    query = urllib.parse.urlencode([("service", service), ("scope", f"repository:{repository.strip('/')}:pull,push,*")])
+    token_url = f"{realm}{('?', '&')[bool(parsed_realm.query)]}{query}"
     basic = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
     st, _, body = opener(
         urllib.request.Request(
-            token_url,
-            method="GET",
-            headers={
-                "Authorization": f"Basic {basic}",
-                "Accept": "application/json",
-                "User-Agent": "swirl-cloud-registry-probe",
-            },
+            token_url, method="GET",
+            headers={"Authorization": f"Basic {basic}", "Accept": "application/json", "User-Agent": "swirl-cloud-registry-probe"},
         ),
-        timeout=timeout,
-        context=context,
+        timeout=timeout, context=context,
     )
     if st != 200:
         raise RuntimeError(f"Registry token exchange returned HTTP {st}")
@@ -198,50 +180,29 @@ def main(argv=None) -> int:
     parser.add_argument("--metrics-file", default=os.environ.get("SWIRL_REGISTRY_PROBE_METRICS_FILE", ""))
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
-
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         raise SystemExit("--timeout must be a positive finite number of seconds.")
-
     scopes = tuple(s.strip() for s in args.scopes.split(",") if s.strip())
-    cfg = RegistryProbeConfig(
-        registry_url=args.registry_url,
-        repository=args.repository,
-        username=args.username,
-        scopes=scopes,
-    )
+    cfg = RegistryProbeConfig(registry_url=args.registry_url, repository=args.repository, username=args.username, scopes=scopes)
     cfg.validate()
     token = _load_probe_token(args.token_file)
-
     started = time.monotonic()
     try:
         bearer = fetch_bearer_token(cfg.registry_url, cfg.repository, cfg.username, token, timeout=args.timeout)
-        result = run_synthetic_probe(
-            cfg,
-            http_call=make_live_oci_caller(cfg.registry_url, bearer, timeout=args.timeout),
-            fixed_tag=args.fixed_tag or None,
-        )
+        result = run_synthetic_probe(cfg, http_call=make_live_oci_caller(cfg.registry_url, bearer, timeout=args.timeout), fixed_tag=args.fixed_tag or None)
     except Exception as exc:  # noqa: BLE001
         result = {
-            "ok": False,
-            "repository": cfg.repository.strip("/"),
-            "tag": "",
-            "manifestDigest": "",
-            "durationSeconds": round(max(0.0, time.monotonic() - started), 6),
-            "steps": [],
-            "error": str(exc),
+            "ok": False, "repository": cfg.repository.strip("/"), "tag": "", "manifestDigest": "",
+            "durationSeconds": round(max(0.0, time.monotonic() - started), 6), "steps": [], "error": str(exc),
         }
-
-    metrics_text = render_full_metrics(result, int(time.time()))
     if args.metrics_file:
-        write_metrics_atomic(Path(args.metrics_file), metrics_text)
-
+        write_metrics_atomic(Path(args.metrics_file), render_full_metrics(result, int(time.time())))
     if args.as_json:
         print(json.dumps(result, indent=2))
     else:
         ok = bool(result["ok"])
-        status = ("FAIL", "PASS")[ok]
         detail = (f"error={result['error']}", f"digest={result['manifestDigest']}")[ok]
-        print(f"[{status}] registry push/pull/delete probe ({result['repository']}, {result['durationSeconds']:.2f}s): {detail}")
+        print(f"[{( 'FAIL', 'PASS')[ok]}] registry push/pull/delete probe ({result['repository']}, {result['durationSeconds']:.2f}s): {detail}")
     return int(not result["ok"])
 
 

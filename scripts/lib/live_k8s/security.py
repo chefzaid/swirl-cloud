@@ -120,21 +120,12 @@ class SecurityMixin:
         }
 
     def create_support_access_rolebinding(
-        self,
-        grant_id: str,
-        namespace: str,
-        engineer_email: str,
-        *,
-        expires_at: str,
-        ticket_ref: str = "",
+        self, grant_id: str, namespace: str, engineer_email: str, *, expires_at: str, ticket_ref: str = "",
     ) -> dict[str, Any]:
         """Bind an approved vendor support engineer to read-only Role/swirl-support-readonly (ZERO secrets)."""
         ns = _require_mutable_ns(namespace, "Support-access RBAC")
         subject_email = (engineer_email or "").strip()
-        if (
-            not EMAIL_SUBJECT_RE.fullmatch(subject_email)
-            or subject_email.lower().startswith("system:")
-        ):
+        if not EMAIL_SUBJECT_RE.fullmatch(subject_email) or subject_email.lower().startswith("system:"):
             raise LiveK8sError(
                 f"Support-access RBAC subject must be a valid engineer email address, refused {subject_email!r}",
                 status_code=400,
@@ -142,32 +133,14 @@ class SecurityMixin:
         slug = re.sub(r"[^a-z0-9-]", "-", str(grant_id).lower()).strip("-")[:40]
         rb_name = _valid_name(f"swirl-support-{slug}", "rolebinding")
         body = {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "RoleBinding",
+            "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
             "metadata": {
-                "name": rb_name,
-                "namespace": ns,
-                "labels": {
-                    "swirl-cloud.io/managed-by": "cloud-control-plane",
-                    "swirl-cloud.io/support-grant": slug,
-                },
-                "annotations": {
-                    "swirl-cloud.io/expires-at": str(expires_at)[:64],
-                    "swirl-cloud.io/ticket-ref": str(ticket_ref)[:64],
-                },
+                "name": rb_name, "namespace": ns,
+                "labels": {"swirl-cloud.io/managed-by": "cloud-control-plane", "swirl-cloud.io/support-grant": slug},
+                "annotations": {"swirl-cloud.io/expires-at": str(expires_at)[:64], "swirl-cloud.io/ticket-ref": str(ticket_ref)[:64]},
             },
-            "roleRef": {
-                "apiGroup": "rbac.authorization.k8s.io",
-                "kind": "Role",
-                "name": "swirl-support-readonly",
-            },
-            "subjects": [
-                {
-                    "apiGroup": "rbac.authorization.k8s.io",
-                    "kind": "User",
-                    "name": engineer_email.strip(),
-                }
-            ],
+            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "swirl-support-readonly"},
+            "subjects": [{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": subject_email}],
         }
         try:
             self._request("POST", f"/apis/rbac.authorization.k8s.io/v1/namespaces/{ns}/rolebindings", body)
@@ -176,7 +149,7 @@ class SecurityMixin:
             if exc.status_code != 409:
                 raise
             action = "existing"
-        return {"action": action, "namespace": ns, "roleBinding": rb_name, "role": "swirl-support-readonly", "subject": engineer_email.strip(), "expiresAt": expires_at}
+        return {"action": action, "namespace": ns, "roleBinding": rb_name, "role": "swirl-support-readonly", "subject": subject_email, "expiresAt": expires_at}
 
     def delete_support_access_rolebinding(self, grant_id: str, namespace: str | None = None) -> dict[str, Any]:
         """Delete the live support-access RoleBinding(s) for a revoked grant."""
@@ -509,22 +482,15 @@ class SecurityMixin:
     @_require_k8s(summary={}, workloads=[], suspiciousLiterals=[])
     def audit_env_secret_hygiene(self) -> dict[str, Any]:
         """Scan Deployments & StatefulSets for secret-like literal env key names (NEVER reads or returns values)."""
-        suspicious = []
-        workloads = []
+        suspicious, workloads = [], []
         tot_keys = tot_secret_refs = tot_cm_refs = 0
         for kind_lbl, ns, item in self._iter_apps_workloads():
-            meta = item.get("metadata") or {}
-            wname = str(meta.get("name") or "")
+            wname = str((item.get("metadata") or {}).get("name") or "")
             pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
             w_keys = w_sref = w_cmref = w_lit = 0
-            env_pairs = (
-                (str(c.get("name") or ""), e)
-                for c in (pspec.get("containers") or [])
-                for e in (c.get("env") or [])
-            )
+            env_pairs = ((str(c.get("name") or ""), e) for c in (pspec.get("containers") or []) for e in (c.get("env") or []))
             for cname, e in env_pairs:
-                ename = str(e.get("name") or "")
-                vf = e.get("valueFrom") or {}
+                ename, vf = str(e.get("name") or ""), e.get("valueFrom") or {}
                 w_keys += 1
                 if "secretKeyRef" in vf:
                     w_sref += 1
@@ -534,36 +500,19 @@ class SecurityMixin:
                     w_lit += 1
                     if _ENV_SECRET_KEY_RE.search(ename) and not _ENV_BENIGN_KEY_RE.search(ename) and str(e.get("value") or "").strip():
                         suspicious.append({
-                            "namespace": ns,
-                            "workload": f"{kind_lbl}/{wname}",
-                            "container": cname,
-                            "keyName": ename,
-                            "issue": "Secret-like env key uses literal value instead of secretKeyRef (value never read)",
+                            "namespace": ns, "workload": f"{kind_lbl}/{wname}", "container": cname,
+                            "keyName": ename, "issue": "Secret-like env key uses literal value instead of secretKeyRef (value never read)",
                         })
-            tot_keys += w_keys
-            tot_secret_refs += w_sref
-            tot_cm_refs += w_cmref
-            workloads.append({
-                "namespace": ns,
-                "workload": f"{kind_lbl}/{wname}",
-                "totalKeys": w_keys,
-                "secretRefs": w_sref,
-                "configMapRefs": w_cmref,
-                "literalKeys": w_lit,
-            })
+            tot_keys += w_keys; tot_secret_refs += w_sref; tot_cm_refs += w_cmref
+            workloads.append({"namespace": ns, "workload": f"{kind_lbl}/{wname}", "totalKeys": w_keys, "secretRefs": w_sref, "configMapRefs": w_cmref, "literalKeys": w_lit})
         workloads.sort(key=lambda x: (-x["totalKeys"], x["namespace"], x["workload"]))
         return _ok_resp({
             "valuesRedacted": True,
             "summary": {
-                "workloadsScanned": len(workloads),
-                "totalEnvKeys": tot_keys,
-                "secretKeyRefs": tot_secret_refs,
-                "configMapKeyRefs": tot_cm_refs,
-                "suspiciousLiteralCount": len(suspicious),
-                "cleanBill": len(suspicious) == 0,
+                "workloadsScanned": len(workloads), "totalEnvKeys": tot_keys, "secretKeyRefs": tot_secret_refs,
+                "configMapKeyRefs": tot_cm_refs, "suspiciousLiteralCount": len(suspicious), "cleanBill": len(suspicious) == 0,
             },
-            "suspiciousLiterals": suspicious[:60],
-            "workloads": workloads[:60],
+            "suspiciousLiterals": suspicious[:60], "workloads": workloads[:60],
         })
 
     def audit_pull_secrets(self) -> dict[str, Any]:

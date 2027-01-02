@@ -1355,22 +1355,8 @@ def _proj_volumes(ctx, self, method, parsed, parts, principal, org_id, project_i
     return self._send(200, compiled)
 
 
-def _proj_marketplace(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
-    if not (len(parts) == 6 and parts[5] == "install-plan" and method == "POST"):
-        return False
-    plane = ctx.plane
-    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
-    plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-    body = self._read_json()
-    app_id = str(body.get("app_id") or "").strip().lower()
-    app_meta = next((a for a in SOVEREIGN_MARKETPLACE_APPS if a["id"] == app_id), None)
-    if not app_meta:
-        raise cp.NotFoundError(f"Unknown marketplace application {app_id!r}")
-    rel_name = str(body.get("release_name") or f"{app_id}-{project_id}").strip().lower()
-    if not shared_volumes.SLUG_RE.match(rel_name):
-        raise ValueError(f"Invalid release_name {rel_name!r}")
-    ns = f"tenant-{org_id}-{project_id}"
-    docs = [
+def _build_marketplace_install_docs(org_id: str, project_id: str, ns: str, rel_name: str, app_id: str, app_meta: dict) -> list[dict]:
+    return [
         {
             "apiVersion": "apps/v1", "kind": "Deployment",
             "metadata": {"name": rel_name, "namespace": ns, "labels": {"app.kubernetes.io/name": app_id, "swirl-cloud.io/marketplace": "signed", "swirl-cloud.io/org": org_id, "swirl-cloud.io/project": project_id}},
@@ -1397,14 +1383,29 @@ def _proj_marketplace(ctx, self, method, parsed, parts, principal, org_id, proje
             "spec": {"secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"}, "target": {"name": f"{rel_name}-oidc"}, "dataFrom": [{"extract": {"key": f"apps/{org_id}/{project_id}/{rel_name}/oidc"}}]},
         },
         *[
-            {
-                "apiVersion": "swirl.cloud/v1alpha1", "kind": "AddonClaim",
-                "metadata": {"name": f"{rel_name}-{ad}", "namespace": ns},
-                "spec": {"addon": ad, "backupPolicy": app_meta["backup"], "deletePolicy": "soft-delete-7d"},
-            }
+            {"apiVersion": "swirl.cloud/v1alpha1", "kind": "AddonClaim", "metadata": {"name": f"{rel_name}-{ad}", "namespace": ns},
+             "spec": {"addon": ad, "backupPolicy": app_meta["backup"], "deletePolicy": "soft-delete-7d"}}
             for ad in app_meta["addons"]
         ],
     ]
+
+
+def _proj_marketplace(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and parts[5] == "install-plan" and method == "POST"):
+        return False
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+    body = self._read_json()
+    app_id = str(body.get("app_id") or "").strip().lower()
+    app_meta = next((a for a in SOVEREIGN_MARKETPLACE_APPS if a["id"] == app_id), None)
+    if not app_meta:
+        raise cp.NotFoundError(f"Unknown marketplace application {app_id!r}")
+    rel_name = str(body.get("release_name") or f"{app_id}-{project_id}").strip().lower()
+    if not shared_volumes.SLUG_RE.match(rel_name):
+        raise ValueError(f"Invalid release_name {rel_name!r}")
+    ns = f"tenant-{org_id}-{project_id}"
+    docs = _build_marketplace_install_docs(org_id, project_id, ns, rel_name, app_id, app_meta)
     plane._record_audit(actor, role, "marketplace.install_plan", org_id, project_id, rel_name, None, {"app_id": app_id, "addons": app_meta["addons"]}, "allowed", "compiled signed install plan", None)
     return self._send(200, {
         "app": app_meta, "release_name": rel_name, "namespace": ns,

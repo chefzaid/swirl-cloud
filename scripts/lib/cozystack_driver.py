@@ -453,23 +453,14 @@ def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
     extensions, pg_image, read_replicas = _validate_pg_spec_inputs(spec)
     total_instances = max(1, int(size_entry["instances"]) + read_replicas)
     pg_spec = {
-        "instances": total_instances,
-        "imageName": pg_image,
-        "enableSuperuserAccess": False,
+        "instances": total_instances, "imageName": pg_image, "enableSuperuserAccess": False,
         "enablePDB": size_entry["ha"] or total_instances > 1,
-        "postgresUID": 26,
-        "postgresGID": 26,
-        "seccompProfile": {"type": "RuntimeDefault"},
-        "storage": {
-            "storageClass": spec.get("storageClass", "longhorn"),
-            "size": f"{size_entry['storageGiB']}Gi",
-        },
+        "postgresUID": 26, "postgresGID": 26, "seccompProfile": {"type": "RuntimeDefault"},
+        "storage": {"storageClass": spec.get("storageClass", "longhorn"), "size": f"{size_entry['storageGiB']}Gi"},
         "postgresql": {
             "parameters": {
-                "max_connections": str(size_entry["maxConnections"]),
-                "log_statement": "ddl",
-                "pg_stat_statements.max": "5000",
-                "pg_stat_statements.track": "top",
+                "max_connections": str(size_entry["maxConnections"]), "log_statement": "ddl",
+                "pg_stat_statements.max": "5000", "pg_stat_statements.track": "top",
             }
         },
         "resources": {
@@ -480,32 +471,21 @@ def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
     if size_entry["ha"]:
         pg_spec["postgresql"]["synchronous"] = {"method": "any", "number": 1, "dataDurability": "required"}
     _apply_pg_recovery_and_backup(pg_spec, name, ns, size_entry, spec)
-
     pg_annotations = {
-        k: v
-        for k, v in (
+        k: v for k, v in (
             ("swirl-cloud.io/pg-extensions", ",".join(sorted(extensions))),
             ("swirl-cloud.io/pg-version", str(spec.get("pgVersion") or "")),
-        )
-        if v
+        ) if v
     }
     docs = [{
-        "apiVersion": "postgresql.cnpg.io/v1",
-        "kind": "Cluster",
-        "metadata": {"name": name, "namespace": ns, "labels": labels,
-                     **({"annotations": pg_annotations} if pg_annotations else {})},
+        "apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",
+        "metadata": {"name": name, "namespace": ns, "labels": labels, **({"annotations": pg_annotations} if pg_annotations else {})},
         "spec": pg_spec,
     }]
     if spec.get("pooler", size_entry["ha"]):
-        docs.append(_pg_pooler_doc(
-            name, ns, labels, pooler_name=f"{name}-pooler",
-            instances=(1, 2)[bool(size_entry["ha"])], pooler_type="rw", max_connections=size_entry["maxConnections"],
-        ))
+        docs.append(_pg_pooler_doc(name, ns, labels, pooler_name=f"{name}-pooler", instances=(1, 2)[bool(size_entry["ha"])], pooler_type="rw", max_connections=size_entry["maxConnections"]))
     if read_replicas > 0:
-        docs.append(_pg_pooler_doc(
-            name, ns, labels, pooler_name=f"{name}-pooler-ro",
-            instances=min(2, read_replicas), pooler_type="ro", max_connections=size_entry["maxConnections"],
-        ))
+        docs.append(_pg_pooler_doc(name, ns, labels, pooler_name=f"{name}-pooler-ro", instances=min(2, read_replicas), pooler_type="ro", max_connections=size_entry["maxConnections"]))
     return docs
 
 

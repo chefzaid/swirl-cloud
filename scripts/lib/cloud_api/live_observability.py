@@ -775,61 +775,42 @@ def _prom_prometheus_cardinality(ctx, parsed):
 
 def _prom_prometheus_targets(ctx, parsed):
     active = ((_prom_api_get(ctx, "/api/v1/targets?state=active").get("data") or {}).get("activeTargets") or [])
-    job_map = {}
-    targets_out = []
+    job_map, targets_out = {}, []
     for t_item in active:
         lbls = t_item.get("labels") or {}
         job = str(lbls.get("job") or "unknown")
-        inst = str(lbls.get("instance") or t_item.get("scrapeUrl") or "")
         health = str(t_item.get("health") or "unknown").lower()
         dur_ms = round(float(t_item.get("lastScrapeDuration") or 0.0) * 1000.0, 1)
-        err_s = str(t_item.get("lastError") or "")[:180]
-        last_sc = str(t_item.get("lastScrape") or "")
         jrec = job_map.setdefault(job, {"job": job, "total": 0, "up": 0, "down": 0, "durSum": 0.0, "maxScrapeMs": 0.0})
-        jrec["total"] += 1
         is_up = int(health == "up")
-        jrec["up"] += is_up
-        jrec["down"] += 1 - is_up
-        jrec["durSum"] += dur_ms
-        jrec["maxScrapeMs"] = max(jrec["maxScrapeMs"], dur_ms)
+        jrec["total"] += 1; jrec["up"] += is_up; jrec["down"] += 1 - is_up
+        jrec["durSum"] += dur_ms; jrec["maxScrapeMs"] = max(jrec["maxScrapeMs"], dur_ms)
         targets_out.append({
-            "job": job,
-            "instance": inst,
+            "job": job, "instance": str(lbls.get("instance") or t_item.get("scrapeUrl") or ""),
             "namespace": str(lbls.get("namespace") or lbls.get("kubernetes_namespace") or ""),
-            "health": health,
-            "scrapeDurationMs": dur_ms,
-            "lastScrape": last_sc,
-            "lastError": err_s,
+            "health": health, "scrapeDurationMs": dur_ms,
+            "lastScrape": str(t_item.get("lastScrape") or ""), "lastError": str(t_item.get("lastError") or "")[:180],
         })
     targets_out.sort(key=lambda x: (x["health"] == "up", -x["scrapeDurationMs"], x["job"], x["instance"]))
     jobs_out = [
         {
-            "job": j["job"],
-            "total": j["total"],
-            "up": j["up"],
-            "down": j["down"],
-            "avgScrapeMs": round(j["durSum"] / j["total"], 1) if j["total"] else 0.0,
-            "maxScrapeMs": j["maxScrapeMs"],
+            "job": j["job"], "total": j["total"], "up": j["up"], "down": j["down"],
+            "avgScrapeMs": round(j["durSum"] / j["total"], 1) if j["total"] else 0.0, "maxScrapeMs": j["maxScrapeMs"],
         }
         for j in sorted(job_map.values(), key=lambda x: (-x["down"], -x["total"], x["job"]))
     ]
     _one_num = ctx.prom_scalar
-    head_series = _one_num("prometheus_tsdb_head_series")
-    stor_bytes = _one_num("prometheus_tsdb_storage_blocks_bytes")
+    head_series, stor_bytes = _one_num("prometheus_tsdb_head_series"), _one_num("prometheus_tsdb_storage_blocks_bytes")
     rule_fail = _one_num("sum(increase(prometheus_rule_evaluation_failures_total[1h]))")
     up_cnt = sum(1 for x in targets_out if x["health"] == "up")
     return {
         "summary": {
-            "targetsTotal": len(targets_out),
-            "targetsUp": up_cnt,
-            "targetsDown": len(targets_out) - up_cnt,
-            "jobsTotal": len(jobs_out),
-            "headSeries": opt_int(head_series),
+            "targetsTotal": len(targets_out), "targetsUp": up_cnt, "targetsDown": len(targets_out) - up_cnt,
+            "jobsTotal": len(jobs_out), "headSeries": opt_int(head_series),
             "storageMiB": round(stor_bytes / (1024 * 1024), 1) if stor_bytes is not None else None,
             "ruleEvalFailures1h": opt_int(rule_fail) or 0,
         },
-        "jobs": jobs_out,
-        "targets": targets_out[:250],
+        "jobs": jobs_out, "targets": targets_out[:250],
     }
 
 
