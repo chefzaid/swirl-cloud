@@ -588,12 +588,25 @@ function _bmOpenLatencyMatrixModal() {
   load();
 }
 
+function _bmOpenRenewalsModal() {
+  const [horIn, outSlot] = [el("input", { class: "input", type: "number", value: "36", min: "12", max: "72", style: "max-width:95px" }), divText("Building EU dedicated-server contract renewal & hardware refresh schedule…")];
+  const load = async () => {
+    const r = await apiRequest("GET", `/baremetal/renewals?refresh_horizon_months=${encodeURIComponent(horIn.value || "36")}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Annual Dedicated Spend", `${r.totalAnnualEur || 0} €/yr`, `${r.totalMonthlyEur || 0} €/mo across ${r.serverCount || 0} server(s)`), kpiCard("12m Commit Savings", `${r.potential12mCommitSavingsEur || 0} €/yr`, "Eligible EU hoster commitment discounts"), kpiCard("Refresh & Notices", `${r.refreshAttentionCount || 0} refresh · ${r.upcomingNoticeCount || 0} notice`, `SHA ${String(r.calendarSha256 || "").slice(0, 12)}`)));
+    const rows = (r.items || []).map((x) => [cellStrong(x.hostname), `${x.provider}/${x.datacenter}`, x.nextRenewalDate, `${x.cancelNoticeBy} (${x.cancellationNoticeDays}d)`, `${x.refreshDueDate} (${x.remainingLifecycleMonths}m)`, cellPill(x.refreshStatus.toUpperCase(), x.refreshStatus === "healthy" ? "ok" : "warn")]);
+    outSlot.appendChild(rows.length ? buildTable(["Server", "Location", "Next Renewal", "Notice By", "HW Refresh", "State"], rows) : cardSub("No active EU dedicated servers enrolled yet."));
+  };
+  openModal("EU Dedicated Server Contract Renewals & Hardware Refresh Calendar", divBox(_bmRow([el("label", { class: "card-sub", text: "HW refresh horizon (months):" }), horIn, btnSm("Refresh Calendar", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));

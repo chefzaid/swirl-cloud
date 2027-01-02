@@ -312,6 +312,11 @@ _TOOL_SPECS = [
         "description": "Read-only EU inter-datacenter RTT latency, IXP peering & synchronous etcd/Longhorn quorum matrix.",
         "inputSchema": {"type": "object", "properties": {"target_rtt_ms": {"type": "number"}}},
     },
+    {
+        "name": "swirl_baremetal_renewals",
+        "description": "Read-only EU dedicated-server contract renewal, cancellation notice & hardware refresh calendar.",
+        "inputSchema": {"type": "object", "properties": {"refresh_horizon_months": {"type": "integer"}, "notice_lead_days": {"type": "integer"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1625,6 +1630,11 @@ class McpServer:
         "swirl_baremetal_sla_audit": lambda self, a: eu_baremetal.audit_provider_sla_credits(self.plane),
         "swirl_baremetal_latency_matrix": lambda self, a: eu_baremetal.build_latency_matrix(
             self.plane, target_rtt_ms=float(a.get("target_rtt_ms") or 15.0),
+        ),
+        "swirl_baremetal_renewals": lambda self, a: eu_baremetal.build_renewal_calendar(
+            self.plane,
+            refresh_horizon_months=int(a.get("refresh_horizon_months") or 36),
+            notice_lead_days=int(a.get("notice_lead_days") or 30),
         ),
     }
 
