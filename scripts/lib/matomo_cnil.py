@@ -66,6 +66,19 @@ def _check_cnil_plugins(config: dict, violations: list[str]) -> None:
         violations.append(f"Non-exempt or paid Matomo plugin(s) must not be installed: {', '.join(forbidden)}")
 
 
+def _check_cnil_cookies_and_retention(config: dict, violations: list[str]) -> None:
+    raw_cookie = config.get("cookie_lifetime_days", 9999)
+    cookie_days = _parse_int(raw_cookie, -1)
+    if cookie_days <= 0 or cookie_days > MAX_COOKIE_DAYS:
+        violations.append(f"cookie_lifetime_days={raw_cookie} exceeds CNIL 13-month ceiling ({MAX_COOKIE_DAYS} days)")
+    if config.get("cookie_auto_extend", True) is not False:
+        violations.append("cookie_auto_extend must be false (cookie lifetime must not reset on repeat visits)")
+    raw_ret = config.get("data_retention_days", 9999)
+    ret_days = _parse_int(raw_ret, -1)
+    if ret_days <= 0 or ret_days > MAX_RETENTION_DAYS:
+        violations.append(f"data_retention_days={raw_ret} exceeds CNIL 25-month ceiling ({MAX_RETENTION_DAYS} days)")
+
+
 def validate_cnil_exemption(config: dict) -> dict:
     """Evaluate a Matomo configuration against all seven CNIL consent-exemption rules."""
     violations: list[str] = []
@@ -77,16 +90,7 @@ def validate_cnil_exemption(config: dict) -> dict:
         violations.append("ip_address_mask_length must mask at least 2 bytes (IPv4 /16 equivalent)")
     if config.get("use_anonymized_ip_for_visit_enrichment") is not True:
         violations.append("use_anonymized_ip_for_visit_enrichment must be true so full IPs are never processed")
-    raw_cookie = config.get("cookie_lifetime_days", 9999)
-    cookie_days = _parse_int(raw_cookie, -1)
-    if cookie_days <= 0 or cookie_days > MAX_COOKIE_DAYS:
-        violations.append(f"cookie_lifetime_days={raw_cookie} exceeds CNIL 13-month ceiling ({MAX_COOKIE_DAYS} days)")
-    if config.get("cookie_auto_extend", True) is not False:
-        violations.append("cookie_auto_extend must be false (cookie lifetime must not reset on repeat visits)")
-    raw_ret = config.get("data_retention_days", 9999)
-    ret_days = _parse_int(raw_ret, -1)
-    if ret_days <= 0 or ret_days > MAX_RETENTION_DAYS:
-        violations.append(f"data_retention_days={raw_ret} exceeds CNIL 25-month ceiling ({MAX_RETENTION_DAYS} days)")
+    _check_cnil_cookies_and_retention(config, violations)
     if config.get("opt_out_enabled") is not True:
         violations.append("Visitor opt-out mechanism (opt_out_enabled) must be active")
     if config.get("browser_archiving_disabled") is not True:

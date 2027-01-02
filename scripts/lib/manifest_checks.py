@@ -414,6 +414,40 @@ def trivy_report_name(kind, name):
     return f"{kind.lower()}-" + "".join(alphabet[ord(c) % len(alphabet)] for c in str(digest))
 
 
+def _validate_configuration_exception_entry(path, number, entry, reports, ids, used):
+    label = f"{path.relative_to(ROOT)} entry {number}"
+    cluster = entry.get("kind") == "ClusterRole"
+    fields = {"id", "kind", "names", "owner", "reviewed", "review_by", "reason"} | (set() if cluster else {"namespace", "checks"})
+    require(set(entry) == fields, f"{label}: fields must be {', '.join(sorted(fields))}")
+    rule_wide = entry.get("kind") == "*"
+    require(entry["kind"] in CONFIGURATION_KINDS or rule_wide,
+            f"{label}: kind must be one of {', '.join(sorted(CONFIGURATION_KINDS))}, or * for a rule-wide acceptance")
+    if rule_wide:
+        require(entry.get("namespace") == "*" and entry.get("names") == [".+"]
+                and set(entry.get("checks") or []) <= RULE_WIDE_CHECKS and entry.get("checks"),
+                f"{label}: a rule-wide entry has namespace \"*\", names [\".+\"] and only {', '.join(sorted(RULE_WIDE_CHECKS))}")
+    require(_LOWER_SLUG_RE.fullmatch(str(entry["id"])) and entry["id"] not in ids, f"{label}: id must be unique, lower case")
+    ids.add(entry["id"])
+    require(entry["names"] and all(isinstance(n, str) and n for n in entry["names"]), f"{label}: names are required")
+    for name in entry["names"]:
+        require('"' not in name and "|" not in name and "\\" not in name, f"{label}: {name}: one name per item, no quotes")
+        re.compile(name)
+    if cluster:
+        for name in entry["names"]:
+            if not _K8S_LABEL_NAME_RE.fullmatch(name):
+                require(name in reports, f"{label}: {name} needs its report name under reports")
+                used.add(name)
+    else:
+        require(rule_wide or _LOWER_SLUG_RE.fullmatch(str(entry["namespace"])), f"{label}: one namespace")
+        require(entry["checks"] and all(_TRIVY_KSV_ID_RE.fullmatch(str(c)) for c in entry["checks"]),
+                f"{label}: checks are Trivy IDs, KSV-NNNN")
+        require(len(set(entry["checks"])) == len(entry["checks"]), f"{label}: duplicate checks")
+    require(str(entry["owner"]).strip() and len(str(entry["reason"]).strip()) >= 40, f"{label}: owner and a reason are required")
+    require(all(isinstance(entry[key], str) for key in ("reviewed", "review_by")), f"{label}: quote the dates")
+    reviewed, review_by = (datetime.date.fromisoformat(entry[key]) for key in ("reviewed", "review_by"))
+    require(0 <= (review_by - reviewed).days <= 183, f"{label}: review_by within 183 days of reviewed")
+
+
 def configuration_exceptions():
     """Each accepted Trivy configuration finding names its component, the exact checks
     (all of a cluster role), an owner, a reason and a review at most 183 days after the
@@ -425,37 +459,7 @@ def configuration_exceptions():
         require(report == trivy_report_name("ClusterRole", name), f"{path.name}: {name} is reported as {trivy_report_name('ClusterRole', name)}")
     ids, used = set(), set()
     for number, entry in enumerate(data.get("exceptions") or [], 1):
-        label = f"{path.relative_to(ROOT)} entry {number}"
-        cluster = entry.get("kind") == "ClusterRole"
-        fields = {"id", "kind", "names", "owner", "reviewed", "review_by", "reason"} | (set() if cluster else {"namespace", "checks"})
-        require(set(entry) == fields, f"{label}: fields must be {', '.join(sorted(fields))}")
-        rule_wide = entry.get("kind") == "*"
-        require(entry["kind"] in CONFIGURATION_KINDS or rule_wide,
-                f"{label}: kind must be one of {', '.join(sorted(CONFIGURATION_KINDS))}, or * for a rule-wide acceptance")
-        if rule_wide:
-            require(entry.get("namespace") == "*" and entry.get("names") == [".+"]
-                    and set(entry.get("checks") or []) <= RULE_WIDE_CHECKS and entry.get("checks"),
-                    f"{label}: a rule-wide entry has namespace \"*\", names [\".+\"] and only {', '.join(sorted(RULE_WIDE_CHECKS))}")
-        require(_LOWER_SLUG_RE.fullmatch(str(entry["id"])) and entry["id"] not in ids, f"{label}: id must be unique, lower case")
-        ids.add(entry["id"])
-        require(entry["names"] and all(isinstance(n, str) and n for n in entry["names"]), f"{label}: names are required")
-        for name in entry["names"]:
-            require('"' not in name and "|" not in name and "\\" not in name, f"{label}: {name}: one name per item, no quotes")
-            re.compile(name)
-        if cluster:
-            for name in entry["names"]:
-                if not _K8S_LABEL_NAME_RE.fullmatch(name):
-                    require(name in reports, f"{label}: {name} needs its report name under reports")
-                    used.add(name)
-        else:
-            require(rule_wide or _LOWER_SLUG_RE.fullmatch(str(entry["namespace"])), f"{label}: one namespace")
-            require(entry["checks"] and all(_TRIVY_KSV_ID_RE.fullmatch(str(c)) for c in entry["checks"]),
-                    f"{label}: checks are Trivy IDs, KSV-NNNN")
-            require(len(set(entry["checks"])) == len(entry["checks"]), f"{label}: duplicate checks")
-        require(str(entry["owner"]).strip() and len(str(entry["reason"]).strip()) >= 40, f"{label}: owner and a reason are required")
-        require(all(isinstance(entry[key], str) for key in ("reviewed", "review_by")), f"{label}: quote the dates")
-        reviewed, review_by = (datetime.date.fromisoformat(entry[key]) for key in ("reviewed", "review_by"))
-        require(0 <= (review_by - reviewed).days <= 183, f"{label}: review_by within 183 days of reviewed")
+        _validate_configuration_exception_entry(path, number, entry, reports, ids, used)
     require(used == set(reports), f"{path.name}: unused report names {', '.join(sorted(set(reports) - used))}")
     return data.get("exceptions") or []
 

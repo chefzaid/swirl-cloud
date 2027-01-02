@@ -142,6 +142,13 @@ class LiveVaultClient:
 
         return self._send_vault_http(method, path, body, headers)
 
+    def _read_service_account_jwt(self) -> str:
+        if self._transport is not None:
+            return "mock-vault-jwt"
+        if not self.jwt_path.is_file():
+            raise LiveVaultError("Projected Vault ServiceAccount JWT is not mounted", status_code=503)
+        return self.jwt_path.read_text(encoding="utf-8").strip()
+
     def _ensure_token(self) -> str:
         now = time.monotonic()
         if self._token and now < self._token_expires_at:
@@ -150,12 +157,7 @@ class LiveVaultClient:
             now = time.monotonic()
             if self._token and now < self._token_expires_at:
                 return self._token
-            if self._transport is None:
-                if not self.jwt_path.is_file():
-                    raise LiveVaultError("Projected Vault ServiceAccount JWT is not mounted", status_code=503)
-                jwt = self.jwt_path.read_text(encoding="utf-8").strip()
-            else:
-                jwt = "mock-vault-jwt"
+            jwt = self._read_service_account_jwt()
 
             status, payload = self._raw_request(
                 "POST",
@@ -437,14 +439,7 @@ class LiveVaultClient:
         roles = [entry for rname in keys if (entry := self._parse_db_role_entry(rname)) is not None]
         return {"available": True, "roles": roles}
 
-    def issue_db_access_credentials(
-        self,
-        role_name: str,
-        *,
-        actor: str,
-        caller_role: str,
-    ) -> dict[str, Any]:
-        """Mint short-lived personal PostgreSQL credentials from Vault database/creds/app-*."""
+    def _validate_db_role_access(self, role_name: str, caller_role: str) -> tuple[str, str, str, str]:
         rname = (role_name or "").strip()
         m = self._DB_ROLE_RE.fullmatch(rname)
         if not m:
@@ -466,6 +461,17 @@ class LiveVaultClient:
                 f"Read-write dynamic credentials are forbidden on production database {db_name!r}; use {f'app-{db_name}-ro'} (read-only)",
                 status_code=403,
             )
+        return rname, db_name, env_name, mode
+
+    def issue_db_access_credentials(
+        self,
+        role_name: str,
+        *,
+        actor: str,
+        caller_role: str,
+    ) -> dict[str, Any]:
+        """Mint short-lived personal PostgreSQL credentials from Vault database/creds/app-*."""
+        rname, db_name, env_name, mode = self._validate_db_role_access(role_name, caller_role)
 
         tok = self._ensure_token()
         status, payload = self._raw_request("GET", f"/v1/database/creds/{rname}", token=tok)

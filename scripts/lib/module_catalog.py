@@ -73,16 +73,16 @@ class ModuleDescriptor:
             raise ValueError("Module slug and name are required")
         if self.min_ram_mib <= 0 or self.min_cpu_millicores <= 0:
             raise ValueError(f"Module {self.slug} must declare positive CPU and RAM sizing")
-        if not self.keycloak_client:
-            raise ValueError(f"Module {self.slug} must declare a Keycloak SSO client")
-        if not self.vault_secret_path:
-            raise ValueError(f"Module {self.slug} must declare a Vault secret path")
-        if not self.network_policy:
-            raise ValueError(f"Module {self.slug} must declare a NetworkPolicy")
+        for attr, label in (
+            ("keycloak_client", "a Keycloak SSO client"),
+            ("vault_secret_path", "a Vault secret path"),
+            ("network_policy", "a NetworkPolicy"),
+            ("alert_group", "a Prometheus alert group"),
+        ):
+            if not getattr(self, attr):
+                raise ValueError(f"Module {self.slug} must declare {label}")
         if self.backup_included and not self.restore_test_script:
             raise ValueError(f"Module {self.slug} declares backups without a restore test")
-        if not self.alert_group:
-            raise ValueError(f"Module {self.slug} must declare a Prometheus alert group")
         if bool(self.helm_template) != bool(self.values_toggle):
             raise ValueError(
                 f"Module {self.slug} must set both helm_template and values_toggle together"
@@ -837,6 +837,16 @@ def _resolve_dotted(data: dict[str, Any], path: str) -> Any:
 _ES_KEY_RE = re.compile(r"key:\s*([A-Za-z0-9_./-]+)")
 
 
+def _audit_module_es_keys(slug: str, desc: ModuleDescriptor, txt: str) -> list[str]:
+    es_keys: set[str] = set()
+    for blk in txt.split("\n---"):
+        if "kind: ExternalSecret" in blk:
+            es_keys.update(_ES_KEY_RE.findall(blk))
+    if es_keys and es_keys != {desc.vault_secret_path}:
+        return [f"{slug}: vault_secret_path={desc.vault_secret_path!r} != ExternalSecret keys={sorted(es_keys)}"]
+    return []
+
+
 def _audit_module_images_and_secrets(
     slug: str, desc: ModuleDescriptor, txt: str, licence_map: dict[str, tuple[str, str]],
 ) -> list[str]:
@@ -855,12 +865,26 @@ def _audit_module_images_and_secrets(
                 errors.append(f"{slug}: image {img!r} has customer_use={customer_use!r}")
             if reg_spdx != desc.spdx_licence:
                 errors.append(f"{slug}: spdx mismatch catalog={desc.spdx_licence!r} vs registry={reg_spdx!r}")
-    es_keys: set[str] = set()
-    for blk in txt.split("\n---"):
-        if "kind: ExternalSecret" in blk:
-            es_keys.update(_ES_KEY_RE.findall(blk))
-    if es_keys and es_keys != {desc.vault_secret_path}:
-        errors.append(f"{slug}: vault_secret_path={desc.vault_secret_path!r} != ExternalSecret keys={sorted(es_keys)}")
+    errors.extend(_audit_module_es_keys(slug, desc, txt))
+    return errors
+
+
+def _audit_workload_markers(
+    slug: str, desc: ModuleDescriptor, txt: str, *, pod_sc_partial_ok: bool, ctr_sc_partial_ok: bool,
+) -> list[str]:
+    errors: list[str] = []
+    for marker in (
+        "hostUsers: false",
+        "runAsNonRoot: true",
+        "allowPrivilegeEscalation: false",
+        "kind: NetworkPolicy",
+    ):
+        if marker == "runAsNonRoot: true" and pod_sc_partial_ok and 'include "swirl-cloud.restricted-pod-security-context"' in txt:
+            continue
+        if marker == "allowPrivilegeEscalation: false" and ctr_sc_partial_ok and 'include "swirl-cloud.restricted-container-security-context"' in txt:
+            continue
+        if marker not in txt:
+            errors.append(f"{slug}: {desc.helm_template} missing {marker!r}")
     return errors
 
 
@@ -889,18 +913,9 @@ def _audit_module_template(
 
     if desc.deploys_workload:
         txt = tpl_path.read_text(encoding="utf-8")
-        for marker in (
-            "hostUsers: false",
-            "runAsNonRoot: true",
-            "allowPrivilegeEscalation: false",
-            "kind: NetworkPolicy",
-        ):
-            if marker == "runAsNonRoot: true" and pod_sc_partial_ok and 'include "swirl-cloud.restricted-pod-security-context"' in txt:
-                continue
-            if marker == "allowPrivilegeEscalation: false" and ctr_sc_partial_ok and 'include "swirl-cloud.restricted-container-security-context"' in txt:
-                continue
-            if marker not in txt:
-                errors.append(f"{slug}: {desc.helm_template} missing {marker!r}")
+        errors.extend(_audit_workload_markers(
+            slug, desc, txt, pod_sc_partial_ok=pod_sc_partial_ok, ctr_sc_partial_ok=ctr_sc_partial_ok,
+        ))
         errors.extend(_audit_module_images_and_secrets(slug, desc, txt, licence_map))
     return errors, True
 

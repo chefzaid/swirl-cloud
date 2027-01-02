@@ -85,6 +85,12 @@ def _resolve_profile_order(selected_profiles: list[str]) -> list[str]:
     return resolved_order
 
 
+def _append_unique_modules(modules: list[str], items: list[str]) -> None:
+    for mod in items:
+        if mod not in modules:
+            modules.append(mod)
+
+
 def _collect_odoo_modules(
     resolved_order: list[str],
     extra_modules: list[str] | None,
@@ -92,9 +98,7 @@ def _collect_odoo_modules(
 ) -> list[str]:
     modules: list[str] = ["base"]
     for prof in resolved_order:
-        for mod in ODOO_BUSINESS_PROFILES[prof]["modules"]:
-            if mod not in modules:
-                modules.append(mod)
+        _append_unique_modules(modules, ODOO_BUSINESS_PROFILES[prof]["modules"])
     if include_french_localization and "l10n_fr_account" not in modules:
         modules.append("l10n_fr_account")
     for mod in extra_modules or []:

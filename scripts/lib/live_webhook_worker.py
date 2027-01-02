@@ -84,6 +84,22 @@ def _read_webhook_http_error(exc: HTTPError) -> tuple[int, bool, str]:
         return int(exc.code), False, err_msg
 
 
+def _post_webhook_urllib(
+    url: str,
+    body_bytes: bytes,
+    headers: dict[str, str],
+    *,
+    timeout: int,
+    skip_ssrf_for_test: bool,
+) -> tuple[int, bool, str]:
+    if not skip_ssrf_for_test:
+        cv.validate_resolved_ips_no_ssrf(url, label="Webhook URL", error_cls=deployment_webhooks.WebhookError)
+    req = Request(url, data=body_bytes, headers=headers, method="POST")
+    with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
+        http_status = int(resp.status)
+        return http_status, 200 <= http_status < 300, ""
+
+
 def _send_webhook_http(
     url: str,
     body_bytes: bytes,
@@ -98,12 +114,9 @@ def _send_webhook_http(
             http_status, resp_text = transport(url, body_bytes, headers)
             ok = 200 <= http_status < 300
             return http_status, ok, "" if ok else (resp_text or f"HTTP {http_status}")[:240]
-        if not skip_ssrf_for_test:
-            cv.validate_resolved_ips_no_ssrf(url, label="Webhook URL", error_cls=deployment_webhooks.WebhookError)
-        req = Request(url, data=body_bytes, headers=headers, method="POST")
-        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
-            http_status = int(resp.status)
-            return http_status, 200 <= http_status < 300, ""
+        return _post_webhook_urllib(
+            url, body_bytes, headers, timeout=timeout, skip_ssrf_for_test=skip_ssrf_for_test
+        )
     except deployment_webhooks.WebhookError:
         raise
     except HTTPError as exc:

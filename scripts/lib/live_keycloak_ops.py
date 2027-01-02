@@ -108,6 +108,29 @@ class LiveKeycloakClient:
         except URLError as exc:
             raise LiveKeycloakError(f"Keycloak unreachable: {exc.reason}", status_code=503) from exc
 
+    def _fetch_token_unlocked(self, now: float) -> str:
+        form = urlencode({
+            "grant_type": "client_credentials",
+            "client_id": self.client_id,
+            "client_secret": self._client_secret,
+        }).encode("utf-8")
+        status, text = self._raw(
+            "POST",
+            f"/realms/{quote(self.realm, safe='')}/protocol/openid-connect/token",
+            body=form,
+            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        )
+        if status >= 400:
+            raise LiveKeycloakError(f"Keycloak token exchange failed ({status}): {text[:200]}", status_code=502 if status >= 500 else 403)
+        payload = json.loads(text) if text else {}
+        tok = payload.get("access_token") or ""
+        if not tok:
+            raise LiveKeycloakError("Keycloak token response missing access_token", status_code=502)
+        ttl = int(payload.get("expires_in") or 60)
+        self._token = tok
+        self._token_expires_at = now + max(10, ttl - 15)
+        return tok
+
     def _ensure_token(self) -> str:
         if not self.available:
             raise LiveKeycloakError("Keycloak Admin service account is not configured", status_code=503)
@@ -118,27 +141,15 @@ class LiveKeycloakClient:
             now = time.monotonic()
             if self._token and now < self._token_expires_at:
                 return self._token
-            form = urlencode({
-                "grant_type": "client_credentials",
-                "client_id": self.client_id,
-                "client_secret": self._client_secret,
-            }).encode("utf-8")
-            status, text = self._raw(
-                "POST",
-                f"/realms/{quote(self.realm, safe='')}/protocol/openid-connect/token",
-                body=form,
-                headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
-            )
-            if status >= 400:
-                raise LiveKeycloakError(f"Keycloak token exchange failed ({status}): {text[:200]}", status_code=502 if status >= 500 else 403)
-            payload = json.loads(text) if text else {}
-            tok = payload.get("access_token") or ""
-            if not tok:
-                raise LiveKeycloakError("Keycloak token response missing access_token", status_code=502)
-            ttl = int(payload.get("expires_in") or 60)
-            self._token = tok
-            self._token_expires_at = now + max(10, ttl - 15)
-            return tok
+            return self._fetch_token_unlocked(now)
+
+    @staticmethod
+    def _decode_admin_error(status: int, text: str) -> str:
+        try:
+            parsed = json.loads(text)
+            return parsed.get("errorMessage") or parsed.get("error") or text[:240]
+        except Exception:
+            return text[:240] or f"HTTP {status}"
 
     def _admin_json(self, method: str, subpath: str, body: Any = None) -> tuple[int, Any]:
         data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -155,10 +166,7 @@ class LiveKeycloakClient:
                 continue
             break
         if status >= 400:
-            try:
-                msg = json.loads(text).get("errorMessage") or json.loads(text).get("error") or text[:240]
-            except Exception:
-                msg = text[:240] or f"HTTP {status}"
+            msg = self._decode_admin_error(status, text)
             raise LiveKeycloakError(f"Keycloak API {method} {subpath} failed ({status}): {msg}", status_code=status)
         if not text:
             return status, None
