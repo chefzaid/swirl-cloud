@@ -79,6 +79,29 @@ def _replace_qmark_placeholders(sql: str) -> str:
     return "".join(out)
 
 
+def _rewrite_insert_or_replace(m_rep: re.Match, primary_keys: dict[str, list[str]] | None) -> str | None:
+    tbl = m_rep.group(1).lower()
+    cols = [c.strip().strip('"') for c in m_rep.group(2).split(",")]
+    values_clause = m_rep.group(3)
+    pks = (primary_keys or {}).get(tbl) if primary_keys is not None else primary_keys_for(tbl)
+    if not pks:
+        return None
+    non_pk = [c for c in cols if c not in pks]
+    conflict_cols = ", ".join(pks)
+    if non_pk:
+        updates = ", ".join(f"{c}=EXCLUDED.{c}" for c in non_pk)
+        rewritten = (
+            f"INSERT INTO {tbl} ({', '.join(cols)}) {values_clause} "
+            f"ON CONFLICT ({conflict_cols}) DO UPDATE SET {updates}"
+        )
+    else:
+        rewritten = (
+            f"INSERT INTO {tbl} ({', '.join(cols)}) {values_clause} "
+            f"ON CONFLICT ({conflict_cols}) DO NOTHING"
+        )
+    return _replace_qmark_placeholders(rewritten)
+
+
 def translate_dml_to_postgres(sql: str, primary_keys: dict[str, list[str]] | None = None) -> str:
     """Translate SQLite DML/DDL statements used by the control plane to PostgreSQL 16+."""
     stripped = sql.strip()
@@ -91,25 +114,9 @@ def translate_dml_to_postgres(sql: str, primary_keys: dict[str, list[str]] | Non
 
     m_rep = _INSERT_OR_REPLACE_RE.match(stripped)
     if m_rep:
-        tbl = m_rep.group(1).lower()
-        cols = [c.strip().strip('"') for c in m_rep.group(2).split(",")]
-        values_clause = m_rep.group(3)
-        pks = (primary_keys or {}).get(tbl) if primary_keys is not None else primary_keys_for(tbl)
-        if pks:
-            non_pk = [c for c in cols if c not in pks]
-            conflict_cols = ", ".join(pks)
-            if non_pk:
-                updates = ", ".join(f"{c}=EXCLUDED.{c}" for c in non_pk)
-                rewritten = (
-                    f"INSERT INTO {tbl} ({', '.join(cols)}) {values_clause} "
-                    f"ON CONFLICT ({conflict_cols}) DO UPDATE SET {updates}"
-                )
-            else:
-                rewritten = (
-                    f"INSERT INTO {tbl} ({', '.join(cols)}) {values_clause} "
-                    f"ON CONFLICT ({conflict_cols}) DO NOTHING"
-                )
-            return _replace_qmark_placeholders(rewritten)
+        rewritten = _rewrite_insert_or_replace(m_rep, primary_keys)
+        if rewritten is not None:
+            return rewritten
 
     if _INSERT_OR_IGNORE_RE.search(stripped):
         body = _INSERT_OR_IGNORE_RE.sub("INSERT INTO", stripped).rstrip(";")
@@ -201,40 +208,49 @@ class PostgresConnection:
         finally:
             cur.close()
 
+    def _execute_pragma(self, stripped: str) -> _ResultCursor | None:
+        m_ti = _PRAGMA_TABLE_INFO_RE.match(stripped)
+        if m_ti:
+            tbl = m_ti.group(1).lower()
+            return self._run_raw(
+                "SELECT column_name AS name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = %s ORDER BY ordinal_position",
+                (tbl,),
+            )
+        if _PRAGMA_HEALTH_CHECK_RE.match(stripped):
+            return self._run_raw("SELECT 'ok' AS quick_check")
+        if _PRAGMA_ANY_RE.match(stripped):
+            return _ResultCursor([])
+        return None
+
+    def _execute_tx_control(self, upper: str) -> _ResultCursor | None:
+        if upper in ("BEGIN", "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"):
+            self._lock.acquire()
+            self._in_tx = True
+            try:
+                return self._run_raw("BEGIN")
+            except Exception:
+                self._in_tx = False
+                self._lock.release()
+                raise
+        if upper in ("COMMIT", "ROLLBACK"):
+            try:
+                return self._run_raw(upper)
+            finally:
+                if self._in_tx:
+                    self._in_tx = False
+                    self._lock.release()
+        return None
+
     def execute(self, sql: str, params: Any = ()) -> _ResultCursor:
         with self._lock:
             stripped = sql.strip()
-            m_ti = _PRAGMA_TABLE_INFO_RE.match(stripped)
-            if m_ti:
-                tbl = m_ti.group(1).lower()
-                return self._run_raw(
-                    "SELECT column_name AS name FROM information_schema.columns "
-                    "WHERE table_schema = current_schema() AND table_name = %s ORDER BY ordinal_position",
-                    (tbl,),
-                )
-            if _PRAGMA_HEALTH_CHECK_RE.match(stripped):
-                return self._run_raw("SELECT 'ok' AS quick_check")
-            if _PRAGMA_ANY_RE.match(stripped):
-                return _ResultCursor([])
-
-            upper = stripped.upper().rstrip(";")
-            if upper in ("BEGIN", "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"):
-                self._lock.acquire()
-                self._in_tx = True
-                try:
-                    return self._run_raw("BEGIN")
-                except Exception:
-                    self._in_tx = False
-                    self._lock.release()
-                    raise
-            if upper in ("COMMIT", "ROLLBACK"):
-                try:
-                    return self._run_raw(upper)
-                finally:
-                    if self._in_tx:
-                        self._in_tx = False
-                        self._lock.release()
-
+            pragma_res = self._execute_pragma(stripped)
+            if pragma_res is not None:
+                return pragma_res
+            tx_res = self._execute_tx_control(stripped.upper().rstrip(";"))
+            if tx_res is not None:
+                return tx_res
             pg_sql = translate_dml_to_postgres(stripped)
             return self._run_raw(pg_sql, params)
 

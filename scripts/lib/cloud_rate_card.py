@@ -260,6 +260,18 @@ def _parse_currency_override(raw_currency) -> str | None:
     return None if code == DEFAULT_CURRENCY else code
 
 
+def _validate_apply_body(body) -> bool:
+    if not isinstance(body, dict):
+        raise RateCardError("Request body must be a JSON object")
+    unknown = set(body) - {"currency", "metering", "prices", "replace"}
+    if unknown:
+        raise RateCardError(f"Unknown field(s): {', '.join(sorted(unknown))}")
+    raw_replace = body.get("replace", False)
+    if not isinstance(raw_replace, bool):
+        raise RateCardError("replace must be a boolean")
+    return raw_replace
+
+
 def apply_changes(conn, catalogue_path, body, *, actor):
     """Validate and persist a rate-card change atomically; return (before, after) snapshots.
 
@@ -268,18 +280,10 @@ def apply_changes(conn, catalogue_path, body, *, actor):
     missing ``monthlyEur`` removes that override), ``replace`` (true resets
     every override first, for imports).
     """
-    if not isinstance(body, dict):
-        raise RateCardError("Request body must be a JSON object")
-    unknown = set(body) - {"currency", "metering", "prices", "replace"}
-    if unknown:
-        raise RateCardError(f"Unknown field(s): {', '.join(sorted(unknown))}")
+    replace = _validate_apply_body(body)
     catalogue = cloud_sizes.list_sizes(None, path=catalogue_path)
     known_sizes = {(cat, e["name"]) for cat, entries in catalogue.items() for e in entries}
 
-    raw_replace = body.get("replace", False)
-    if not isinstance(raw_replace, bool):
-        raise RateCardError("replace must be a boolean")
-    replace = raw_replace
     prices = {} if replace else _price_overrides(conn)
     stored = {} if replace else _settings(conn)
     new_currency = stored.get("currency")

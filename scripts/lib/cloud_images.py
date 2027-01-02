@@ -78,6 +78,20 @@ def load_and_validate_images(path=DEFAULT_VM_IMAGES_PATH):
     return {_validate_image_entry(entry): entry for entry in (data.get("images") or [])}
 
 
+def _validate_custom_image_source_uri(source_uri) -> str:
+    clean_uri = str(source_uri or "").strip()
+    if not clean_uri:
+        raise VmImageError("source_uri is required")
+    if clean_uri.startswith("s3://"):
+        if not S3_URI_RE.fullmatch(clean_uri) or ".." in clean_uri:
+            raise VmImageError(f"Invalid S3 source_uri {source_uri!r}")
+        return clean_uri
+    if clean_uri.startswith("https://"):
+        cv.validate_https_url_no_ssrf(clean_uri, label="source_uri", error_cls=VmImageError)
+        return clean_uri
+    raise VmImageError("source_uri must use 's3://' or external 'https://'")
+
+
 def _validate_custom_image_inputs(image_format, arch, sha256, source_uri, share_with_org) -> str:
     if not isinstance(share_with_org, bool):
         raise VmImageError("share_with_org must be a boolean")
@@ -87,17 +101,7 @@ def _validate_custom_image_inputs(image_format, arch, sha256, source_uri, share_
         raise VmImageError(f"Unsupported architecture {arch!r}")
     if not SHA256_RE.fullmatch(str(sha256 or "")):
         raise VmImageError("Custom VM image must provide a verified 64-hex SHA-256 checksum")
-    clean_uri = str(source_uri or "").strip()
-    if not clean_uri:
-        raise VmImageError("source_uri is required")
-    if clean_uri.startswith("s3://"):
-        if not S3_URI_RE.fullmatch(clean_uri) or ".." in clean_uri:
-            raise VmImageError(f"Invalid S3 source_uri {source_uri!r}")
-    elif clean_uri.startswith("https://"):
-        cv.validate_https_url_no_ssrf(clean_uri, label="source_uri", error_cls=VmImageError)
-    else:
-        raise VmImageError("source_uri must use 's3://' or external 'https://'")
-    return clean_uri
+    return _validate_custom_image_source_uri(source_uri)
 
 
 def register_custom_image(plane, *, org_id, project_id, name, image_format, arch, sha256,

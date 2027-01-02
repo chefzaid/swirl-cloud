@@ -24,6 +24,24 @@ def _overcommit_ratio(size_entry):
     return ratio
 
 
+_COMPUTE_DEMAND_KEYS = {
+    "vm": ("vcpu", "memoryMiB", "rootDiskGiB"),
+    "runner": ("vcpu", "memoryMiB", "ephemeralDiskGiB"),
+    "postgres": ("vcpu", "memoryMiB", "storageGiB"),
+    "kubernetes": ("workerVcpu", "workerMemoryMiB", "workerDiskGiB"),
+}
+
+
+def _vm_gpus(spec):
+    raw_gpus = spec.get("gpus", 0)
+    if isinstance(raw_gpus, bool):
+        raise ValueError("gpus must be a non-negative integer")
+    gpus = int(raw_gpus)
+    if gpus < 0:
+        raise ValueError(f"gpus must be non-negative, got {gpus}")
+    return gpus
+
+
 def effective_demand(kind, size_entry, spec=None):
     """Return physical host demand dict for one resource."""
     spec = spec or {}
@@ -31,45 +49,17 @@ def effective_demand(kind, size_entry, spec=None):
         return {"vcpu": 0.0, "memory_mib": 0, "disk_gib": 0, "gpus": 0}
     if kind == "volume":
         return {"vcpu": 0.0, "memory_mib": 0, "disk_gib": int(size_entry["sizeGiB"]), "gpus": 0}
-    if kind == "vm":
-        ratio = _overcommit_ratio(size_entry)
-        raw_gpus = spec.get("gpus", 0)
-        if isinstance(raw_gpus, bool):
-            raise ValueError("gpus must be a non-negative integer")
-        gpus = int(raw_gpus)
-        if gpus < 0:
-            raise ValueError(f"gpus must be non-negative, got {gpus}")
-        return {
-            "vcpu": round(float(size_entry["vcpu"]) / ratio, 4),
-            "memory_mib": int(size_entry["memoryMiB"]),
-            "disk_gib": int(size_entry["rootDiskGiB"]),
-            "gpus": gpus,
-        }
-    if kind == "runner":
-        ratio = _overcommit_ratio(size_entry)
-        return {
-            "vcpu": round(float(size_entry["vcpu"]) / ratio, 4),
-            "memory_mib": int(size_entry["memoryMiB"]),
-            "disk_gib": int(size_entry["ephemeralDiskGiB"]),
-            "gpus": 0,
-        }
-    if kind == "postgres":
-        ratio = _overcommit_ratio(size_entry)
-        return {
-            "vcpu": round(float(size_entry["vcpu"]) / ratio, 4),
-            "memory_mib": int(size_entry["memoryMiB"]),
-            "disk_gib": int(size_entry["storageGiB"]),
-            "gpus": 0,
-        }
-    if kind == "kubernetes":
-        ratio = _overcommit_ratio(size_entry)
-        return {
-            "vcpu": round(float(size_entry["workerVcpu"]) / ratio, 4),
-            "memory_mib": int(size_entry["workerMemoryMiB"]),
-            "disk_gib": int(size_entry["workerDiskGiB"]),
-            "gpus": 0,
-        }
-    return {"vcpu": 0.0, "memory_mib": 0, "disk_gib": 0, "gpus": 0}
+    keys = _COMPUTE_DEMAND_KEYS.get(kind)
+    if keys is None:
+        return {"vcpu": 0.0, "memory_mib": 0, "disk_gib": 0, "gpus": 0}
+    vcpu_key, mem_key, disk_key = keys
+    ratio = _overcommit_ratio(size_entry)
+    return {
+        "vcpu": round(float(size_entry[vcpu_key]) / ratio, 4),
+        "memory_mib": int(size_entry[mem_key]),
+        "disk_gib": int(size_entry[disk_key]),
+        "gpus": _vm_gpus(spec) if kind == "vm" else 0,
+    }
 
 
 def select_host(hosts, usage_by_host, *, region, arch="x86_64", demand,

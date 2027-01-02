@@ -188,6 +188,19 @@ class OidcJwtVerifier:
         except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise OidcError(f"Failed to load JWKS file {self.jwks_file}: {exc}") from None
 
+    @staticmethod
+    def _index_jwks_keys(raw_keys: list) -> dict[str, dict]:
+        indexed: dict[str, dict] = {}
+        for item in raw_keys:
+            if not isinstance(item, dict):
+                continue
+            if item.get("use") and item["use"] != "sig":
+                continue
+            kid = item.get("kid")
+            if kid:
+                indexed[str(kid)] = item
+        return indexed
+
     def _load_jwks_unlocked(self) -> None:
         if self._static_jwks is not None:
             doc = self._static_jwks
@@ -202,16 +215,7 @@ class OidcJwtVerifier:
         raw_keys = doc.get("keys")
         if not isinstance(raw_keys, list) or not raw_keys:
             raise OidcError("JWKS document contains no keys")
-        indexed: dict[str, dict] = {}
-        for item in raw_keys:
-            if not isinstance(item, dict):
-                continue
-            if item.get("use") and item["use"] != "sig":
-                continue
-            kid = item.get("kid")
-            if kid:
-                indexed[str(kid)] = item
-        self._keys_by_kid = indexed
+        self._keys_by_kid = self._index_jwks_keys(raw_keys)
         self._last_loaded = self._clock()
 
     def _get_jwk(self, kid: str) -> dict:
@@ -228,28 +232,32 @@ class OidcJwtVerifier:
                 raise OidcError(f"Unknown signing key id (kid={kid!r})")
             return jwk
 
-    def verify_jwt(self, token: str) -> dict:
-        """Verify JWT signature and standard OIDC claims, returning the decoded payload."""
-        if not _HAS_CRYPTOGRAPHY:
-            raise OidcError("cryptography package is required for OIDC JWKS verification")
+    @staticmethod
+    def _reject_json_constant(val: str):
+        raise OidcError(f"Non-standard JSON constant {val!r} is forbidden in JWT")
+
+    @classmethod
+    def _decode_jwt_segments(cls, token: str) -> tuple[dict, dict, str, str, str]:
         if not isinstance(token, str):
             raise OidcError("JWT must be a string")
         parts = token.split(".")
         if len(parts) != 3:
             raise OidcError("JWT must have three dot-separated segments")
         header_b64, payload_b64, sig_b64 = parts
-
-        def _reject_constant(val: str):
-            raise OidcError(f"Non-standard JSON constant {val!r} is forbidden in JWT")
-
         try:
-            header = json.loads(_b64url_decode(header_b64).decode("utf-8"), parse_constant=_reject_constant)
-            payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"), parse_constant=_reject_constant)
+            header = json.loads(_b64url_decode(header_b64).decode("utf-8"), parse_constant=cls._reject_json_constant)
+            payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"), parse_constant=cls._reject_json_constant)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise OidcError(f"Malformed JWT JSON: {exc}") from None
-
         if not isinstance(header, dict) or not isinstance(payload, dict):
             raise OidcError("JWT header and payload must be JSON objects")
+        return header, payload, header_b64, payload_b64, sig_b64
+
+    def verify_jwt(self, token: str) -> dict:
+        """Verify JWT signature and standard OIDC claims, returning the decoded payload."""
+        if not _HAS_CRYPTOGRAPHY:
+            raise OidcError("cryptography package is required for OIDC JWKS verification")
+        header, payload, header_b64, payload_b64, sig_b64 = self._decode_jwt_segments(token)
 
         alg = header.get("alg")
         if alg not in ALLOWED_ALGS:
@@ -276,18 +284,7 @@ class OidcJwtVerifier:
             raise OidcError(f"JWT {name} claim must be a finite numeric timestamp")
         return float(val)
 
-    def _validate_claims(self, claims: dict) -> None:
-        now = self._clock()
-        iss = str(claims.get("iss", "")).rstrip("/")
-        if iss != self.issuer:
-            raise OidcError(f"JWT issuer mismatch: got {iss!r}, expected {self.issuer!r}")
-
-        aud = claims.get("aud")
-        azp = claims.get("azp")
-        aud_list = [aud] if isinstance(aud, str) else (list(aud) if isinstance(aud, list) else [])
-        if self.audience not in aud_list and azp != self.audience:
-            raise OidcError(f"JWT audience mismatch: expected {self.audience!r}")
-
+    def _validate_claim_timestamps(self, claims: dict, now: float) -> None:
         exp = claims.get("exp")
         if exp is None:
             raise OidcError("JWT missing numeric exp claim")
@@ -301,3 +298,16 @@ class OidcJwtVerifier:
         iat = claims.get("iat")
         if iat is not None and self._finite_timestamp(iat, "iat") > now + self.clock_skew_seconds:
             raise OidcError("JWT iat is in the future")
+
+    def _validate_claims(self, claims: dict) -> None:
+        now = self._clock()
+        iss = str(claims.get("iss", "")).rstrip("/")
+        if iss != self.issuer:
+            raise OidcError(f"JWT issuer mismatch: got {iss!r}, expected {self.issuer!r}")
+
+        aud = claims.get("aud")
+        azp = claims.get("azp")
+        aud_list = [aud] if isinstance(aud, str) else (list(aud) if isinstance(aud, list) else [])
+        if self.audience not in aud_list and azp != self.audience:
+            raise OidcError(f"JWT audience mismatch: expected {self.audience!r}")
+        self._validate_claim_timestamps(claims, now)

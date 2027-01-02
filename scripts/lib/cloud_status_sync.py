@@ -64,12 +64,7 @@ def _compact_conditions(raw_conditions) -> list[dict]:
     return out
 
 
-def _extract_vm_status(obj: dict, secondary: dict | None = None) -> dict:
-    status = obj.get("status") or {}
-    printable = str(status.get("printableStatus") or "").strip()
-    ready = bool(status.get("ready"))
-    vmi_status = (secondary or {}).get("status") or {}
-    interfaces = vmi_status.get("interfaces") or []
+def _extract_vm_ips(interfaces: list[dict]) -> tuple[str, str]:
     ipv4 = ""
     ipv6 = ""
     for iface in interfaces:
@@ -80,6 +75,15 @@ def _extract_vm_status(obj: dict, secondary: dict | None = None) -> dict:
                 ipv6 = ip
             elif "." in ip and not ipv4:
                 ipv4 = ip
+    return ipv4, ipv6
+
+
+def _extract_vm_status(obj: dict, secondary: dict | None = None) -> dict:
+    status = obj.get("status") or {}
+    printable = str(status.get("printableStatus") or "").strip()
+    ready = bool(status.get("ready"))
+    vmi_status = (secondary or {}).get("status") or {}
+    ipv4, ipv6 = _extract_vm_ips(vmi_status.get("interfaces") or [])
     state_map = {
         "Running": "running",
         "Stopped": "stopped",
@@ -405,6 +409,27 @@ def sync_resources_once(plane: cp.CloudControlPlane, *, now=None) -> dict:
     }
 
 
+def _parse_node_capacity(node: dict, default_region: str) -> tuple | None:
+    meta = node.get("metadata") or {}
+    name = str(meta.get("name") or "").strip()
+    if not name:
+        return None
+    labels = meta.get("labels") or {}
+    alloc = (node.get("status") or {}).get("allocatable") or {}
+    conds = (node.get("status") or {}).get("conditions") or []
+    is_ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in conds)
+    raw_arch = str(labels.get("kubernetes.io/arch") or "amd64")
+    arch = "arm64" if raw_arch == "arm64" else "x86_64"
+    region = str(labels.get("topology.kubernetes.io/region") or default_region)
+    zone = str(labels.get("topology.kubernetes.io/zone") or "a")
+    total_vcpu = max(0.5, parse_k8s_cpu(alloc.get("cpu", "1")))
+    total_mem = max(512, parse_k8s_mib(alloc.get("memory", "1Gi")))
+    total_disk = max(10, parse_k8s_mib(alloc.get("ephemeral-storage", "20Gi")) // 1024)
+    total_gpus = int(alloc.get("nvidia.com/gpu", "0") or 0) + int(alloc.get("amd.com/gpu", "0") or 0)
+    desired_status = "ready" if is_ready else "maintenance"
+    return (name, region, zone, arch, total_vcpu, total_mem, total_disk, total_gpus, desired_status)
+
+
 def sync_nodes_once(plane: cp.CloudControlPlane, *, default_region: str = "eu-west-1", now=None) -> dict:
     """Upsert live Kubernetes cluster nodes into the control-plane `hosts` capacity table."""
     list_nodes = getattr(plane.driver, "list_cluster_nodes", None)
@@ -415,23 +440,10 @@ def sync_nodes_once(plane: cp.CloudControlPlane, *, default_region: str = "eu-we
     nodes = list_nodes() or []
     enrolled = updated = 0
     for node in nodes:
-        meta = node.get("metadata") or {}
-        name = str(meta.get("name") or "").strip()
-        if not name:
+        parsed = _parse_node_capacity(node, default_region)
+        if parsed is None:
             continue
-        labels = meta.get("labels") or {}
-        alloc = (node.get("status") or {}).get("allocatable") or {}
-        conds = (node.get("status") or {}).get("conditions") or []
-        is_ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in conds)
-        raw_arch = str(labels.get("kubernetes.io/arch") or "amd64")
-        arch = "arm64" if raw_arch == "arm64" else "x86_64"
-        region = str(labels.get("topology.kubernetes.io/region") or default_region)
-        zone = str(labels.get("topology.kubernetes.io/zone") or "a")
-        total_vcpu = max(0.5, parse_k8s_cpu(alloc.get("cpu", "1")))
-        total_mem = max(512, parse_k8s_mib(alloc.get("memory", "1Gi")))
-        total_disk = max(10, parse_k8s_mib(alloc.get("ephemeral-storage", "20Gi")) // 1024)
-        total_gpus = int(alloc.get("nvidia.com/gpu", "0") or 0) + int(alloc.get("amd.com/gpu", "0") or 0)
-        desired_status = "ready" if is_ready else "maintenance"
+        name, region, zone, arch, total_vcpu, total_mem, total_disk, total_gpus, desired_status = parsed
 
         with plane.conn:
             existing = plane.conn.execute("SELECT id, status FROM hosts WHERE name=?", (name,)).fetchone()

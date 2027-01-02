@@ -469,6 +469,25 @@ def snapshot_sqlite_db(sqlite_db_path: str | pathlib.Path, dest_path: str | path
     return dst_path
 
 
+def _run_export_command(args) -> int:
+    if args.snapshot:
+        with tempfile.TemporaryDirectory(prefix="swirl-pg-export-") as tmpdir:
+            snap = snapshot_sqlite_db(args.db, pathlib.Path(tmpdir) / "snapshot.db")
+            sql_text, summary = export_sqlite_to_pg_sql(snap, include_ddl=not args.no_ddl)
+    else:
+        sql_text, summary = export_sqlite_to_pg_sql(args.db, include_ddl=not args.no_ddl)
+    if args.output:
+        try:
+            safe_write_text(args.output, sql_text, mode=0o600, label="SQL export")
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"ERROR: {exc}") from None
+        if args.summary_json:
+            print(json.dumps(summary, indent=2, sort_keys=True))
+    else:
+        sys.stdout.write(sql_text)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -496,22 +515,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2, sort_keys=True))
         return 0
 
-    if args.snapshot:
-        with tempfile.TemporaryDirectory(prefix="swirl-pg-export-") as tmpdir:
-            snap = snapshot_sqlite_db(args.db, pathlib.Path(tmpdir) / "snapshot.db")
-            sql_text, summary = export_sqlite_to_pg_sql(snap, include_ddl=not args.no_ddl)
-    else:
-        sql_text, summary = export_sqlite_to_pg_sql(args.db, include_ddl=not args.no_ddl)
-    if args.output:
-        try:
-            safe_write_text(args.output, sql_text, mode=0o600, label="SQL export")
-        except (OSError, ValueError) as exc:
-            raise SystemExit(f"ERROR: {exc}") from None
-        if args.summary_json:
-            print(json.dumps(summary, indent=2, sort_keys=True))
-    else:
-        sys.stdout.write(sql_text)
-    return 0
+    return _run_export_command(args)
 
 
 if __name__ == "__main__":
