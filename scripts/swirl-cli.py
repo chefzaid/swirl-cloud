@@ -744,6 +744,10 @@ def _add_baremetal_parsers(sub):
     bis.add_argument("server_id")
     op = bm_sub.add_parser("order-payload", help="Compile secret-free provider REST order payload & live preflight checks")
     op.add_argument("server_id")
+    bm_sub.add_parser("blueprints", help="List curated multi-hoster sovereign EU cluster blueprints")
+    bpp = bm_sub.add_parser("blueprint-plan", help="Preview a multi-hoster EU cluster blueprint EUR cost, resilience & HCL")
+    bpp.add_argument("--blueprint", required=True, choices=sorted(eu_baremetal.CLUSTER_BLUEPRINTS))
+    bpp.add_argument("--prefix", default="eu-prod")
 
 
 def build_parser():
@@ -1466,6 +1470,8 @@ def _run_remote_baremetal(args, base):
         "tofu-export": ("GET", "/v1/baremetal/tofu-export", None),
         "wipe-certificates": ("GET", "/v1/baremetal/wipe-certificates", None),
         "summary": ("GET", "/v1/baremetal/summary", None),
+        "blueprints": ("GET", "/v1/baremetal/blueprints", None),
+        "blueprint-plan": ("POST", "/v1/baremetal/blueprints/plan", {"blueprint_id": getattr(args, "blueprint", ""), "prefix": getattr(args, "prefix", "eu-prod")}),
     }
     if act in simple:
         method, path, payload = simple[act]
@@ -1720,6 +1726,8 @@ def _run_local_baremetal_read(plane, args):
         "topology": lambda: bm_cat.analyze_topology_resilience([{"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"]} for s in eu_baremetal.list_servers(plane)]),
         "burn-in-script": lambda: eu_baremetal.render_burn_in_collector_script(eu_baremetal.get_server(plane, args.server_id)),
         "order-payload": lambda: eu_baremetal.build_server_order_payload(plane, args.server_id),
+        "blueprints": lambda: eu_baremetal.list_cluster_blueprints(),
+        "blueprint-plan": lambda: eu_baremetal.plan_cluster_blueprint(plane, args.blueprint, prefix=args.prefix),
     }
     fn = handlers.get(args.action)
     return _print_json(fn()) if fn is not None else None

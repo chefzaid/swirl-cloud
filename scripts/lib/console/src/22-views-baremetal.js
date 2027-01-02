@@ -130,27 +130,19 @@ function _bmOpenBmcSession(srv) {
 function _bmOpenDecommissionModal(srv, onDone) {
   const wipeSel = el("select", { class: "input" }, _bmOptionList([
     ["nvme-crypto-erase", "NVMe Cryptographic Erase (scripts/lib/wipe-node.sh)"],
-    ["luks-header-shred", "LUKS Header Shred (Cryptographic Erasure)"],
-    ["blkdiscard-zero", "Full Block Discard & Zeroing"],
+    ["luks-header-shred", "LUKS Header Shred (Cryptographic Erasure)"], ["blkdiscard-zero", "Full Block Discard & Zeroing"],
   ]));
-  const cancelSel = el("select", { class: "input" }, _bmOptionList([["false", "Keep in Provider Spare Pool"], ["true", "Cancel Provider Billing"]]));
-  const confirmIn = el("input", { class: "input", placeholder: srv.hostname });
+  const [cancelSel, confirmIn] = [el("select", { class: "input" }, _bmOptionList([["false", "Keep in Provider Spare Pool"], ["true", "Cancel Provider Billing"]])), el("input", { class: "input", placeholder: srv.hostname })];
   openModal(`Decommission & Cryptographic Wipe — ${srv.hostname}`, divBox(
     cardSub("Drains/retires linked /v1/hosts node, records wipe-node.sh erasure, and issues a SHA-256 ISO 27001 / GDPR Art. 17 destruction certificate."),
     formField("Erasure Method", wipeSel), formField("Provider Billing", cancelSel), formField(`Type ${srv.hostname} to confirm`, confirmIn),
-  ), [
-    btn("Wipe & Decommission", async () => {
-      if (confirmIn.value.trim() !== srv.hostname) { toast(`Type ${srv.hostname} exactly to confirm`, "err"); return; }
-      try {
-        const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/decommission`, {
-          wipe_method: wipeSel.value, cancel_provider_billing: cancelSel.value === "true",
-        });
-        closeModal();
-        toast(`Decommissioned ${srv.hostname} (cert ${res.wipeCertificate.certificateSha256.slice(0, 12)})`, "ok");
-        onDone();
-      } catch (e) { toast(String(e.message || e), "err"); }
-    }, "btn btn-danger"),
-  ]);
+  ), [btn("Wipe & Decommission", async () => {
+    if (confirmIn.value.trim() !== srv.hostname) { toast(`Type ${srv.hostname} exactly to confirm`, "err"); return; }
+    try {
+      const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/decommission`, { wipe_method: wipeSel.value, cancel_provider_billing: cancelSel.value === "true" });
+      closeModal(); toast(`Decommissioned ${srv.hostname} (cert ${res.wipeCertificate.certificateSha256.slice(0, 12)})`, "ok"); onDone();
+    } catch (e) { toast(String(e.message || e), "err"); }
+  }, "btn btn-danger")]);
 }
 
 function _bmBuildProvisionFields(offering, provMeta) {
@@ -394,6 +386,31 @@ function _bmRenderProvidersTab(slot, provData, wipeCerts, refreshAll) {
   slot.appendChild(cardMb(cardHeader("Cryptographic Wipe & Destruction Certificates (ISO 27001 / GDPR Art. 17)", "SHA-256 sealed records from scripts/lib/wipe-node.sh decommissions."), certRows.length ? buildTable(["Hostname", "Location", "Method", "SHA-256", "Issued"], certRows) : cardSub("No decommissioned servers yet.")));
 }
 
+function _bmOpenBlueprintsModal(refreshAll) {
+  const [pfxIn, apprIn, outSlot] = [el("input", { class: "input", value: "eu-prod", placeholder: "Cluster hostname prefix" }), el("input", { class: "input", placeholder: "Optional second approver (if > threshold)" }), divText("Loading sovereign multi-hoster blueprints…")];
+  const bpSel = el("select", { class: "input" });
+  const preview = async () => {
+    const res = await apiRequest("POST", "/baremetal/blueprints/plan", { blueprint_id: bpSel.value, prefix: pfxIn.value.trim() || "eu-prod" });
+    outSlot.textContent = "";
+    outSlot.appendChild(cardSub(`${res.nodeCount} nodes · ${res.totalCores}C / ${res.totalRamGib} GiB · ${res.totalMonthlyEur} €/mo · Anti-Correlation: ${res.resilience.resilienceScore}/100 (Grade ${res.resilience.grade})`));
+    outSlot.appendChild(buildTable(["Hostname", "Provider", "DC", "SKU", "Role", "€/mo"], (res.nodes || []).map((n) => [cellStrong(n.hostname), n.provider, `${n.datacenter} (${n.country})`, cellMono(n.sku), n.k3s_role, String(n.monthly_eur)])));
+  };
+  apiGetOr("/baremetal/blueprints", { items: [] }).then((b) => {
+    (b.items || []).forEach((x) => bpSel.appendChild(el("option", { value: x.id, text: `${x.title} (${x.totalMonthlyEur} €/mo)` })));
+    if (bpSel.options.length) preview();
+  });
+  bpSel.addEventListener("change", preview);
+  openModal("Sovereign Multi-Hoster EU Cluster Blueprints", divBox(formField("Cluster Blueprint", bpSel), formField("Hostname Prefix", pfxIn), formField("Second Approver (Dual-Person Gate)", apprIn), outSlot), [
+    btnSm("Preview Plan", preview),
+    btn("Provision Whole Cluster", async () => {
+      try {
+        const res = await apiRequest("POST", "/baremetal/blueprints/apply", { blueprint_id: bpSel.value, prefix: pfxIn.value.trim() || "eu-prod", approved_by: apprIn.value.trim() || undefined });
+        closeModal(); toast(`Provisioned ${res.provisionedCount} servers (${res.totalMonthlyEur} €/mo)`, "ok"); refreshAll();
+      } catch (e) { toast(String(e.message || e), "err"); }
+    }, "btn btn-primary"),
+  ]);
+}
+
 function _bmBuildSummaryStrip(sum) {
   const nvmeTib = (Number(sum.totalUsableStorageGib || 0) / 1024).toFixed(1);
   return kpiRow(
@@ -408,18 +425,14 @@ async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
+    btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"),
     btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal),
     btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
-  container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) =>
-    el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } })
-  )));
+  container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
   container.appendChild(slot);
   try {
-    const [provData, srvData, certData, sumData] = await Promise.all([
-      apiGetOr("/baremetal/providers", { items: [], totalActiveMonthlySpendEur: 0 }), apiGetOr("/baremetal/servers", { items: [] }),
-      apiGetOr("/baremetal/wipe-certificates", { items: [] }), apiGetOr("/baremetal/summary", {}),
-    ]);
+    const [provData, srvData, certData, sumData] = await Promise.all([apiGetOr("/baremetal/providers", { items: [], totalActiveMonthlySpendEur: 0 }), apiGetOr("/baremetal/servers", { items: [] }), apiGetOr("/baremetal/wipe-certificates", { items: [] }), apiGetOr("/baremetal/summary", {})]);
     slot.textContent = ""; slot.appendChild(_bmBuildSummaryStrip(sumData));
     const servers = srvData.items || [];
     if (activeTab === "radar") _bmRenderRadarTab(slot, provData.items || [], refreshAll);
