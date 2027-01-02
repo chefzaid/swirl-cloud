@@ -612,12 +612,24 @@ function _bmOpenBenchmarksModal() {
   load();
 }
 
+function _bmOpenDrSimulateModal() {
+  const [scSel, tgtIn, outSlot] = [el("select", { class: "input", style: "max-width:155px" }, _bmOptionList([["provider", "Full EU Hoster Outage"], ["datacenter", "Single Datacenter Outage"], ["server", "Single Server Failure"]])), el("input", { class: "input", placeholder: "Target (e.g. ovhcloud / FSN1)", style: "max-width:190px" }), divText("Simulating EU bare-metal DR failover drill…")];
+  const run = async () => {
+    const r = await apiRequest("POST", "/baremetal/dr-simulate", { scenario: scSel.value, target: tgtIn.value.trim() });
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("DR Verdict", r.verdict || "—", `RTO ~${r.estimatedRtoMinutes || 0}m · ${r.mode}`), kpiCard("Quorum & Capacity", r.etcdQuorumPreserved ? "QUORUM OK" : "QUORUM LOST", `${r.survivingCoresPct || 0}% CPU · ${r.survivingRamPct || 0}% RAM`), kpiCard("Blast Radius", `${r.failedCount || 0}/${r.totalServers || 0} lost`, `Surviving: ${(r.survivingProviders || []).join(", ") || "none"}`)));
+    outSlot.appendChild(buildTable(["Step", "Ordered EU DR Failover Runbook"], (r.recoverySteps || []).map((s, i) => [cellStrong(`#${i + 1}`), s])));
+  };
+  openModal("EU Bare-Metal DR Failover Drill Simulator", divBox(_bmRow([scSel, tgtIn, btnSm("Run DR Drill", run, "btn btn-sm btn-primary")]), outSlot), []);
+  run();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));

@@ -835,6 +835,9 @@ def _add_baremetal_planning_parsers(bm_sub):
     bn.add_argument("--provider", default="")
     bn.add_argument("--max-monthly-eur", type=float)
     bn.add_argument("--limit", type=int, default=25)
+    dr = bm_sub.add_parser("dr-simulate", help="Simulate a server, datacenter, or EU hoster outage & compute quorum/RTO runbook")
+    dr.add_argument("--scenario", default="provider", choices=("server", "datacenter", "provider"))
+    dr.add_argument("--target", default="")
 
 
 def build_parser():
@@ -1585,6 +1588,10 @@ def _remote_baremetal_advisor_routes(args):
             "max_monthly_eur": getattr(args, "max_monthly_eur", None),
             "limit": getattr(args, "limit", 25),
         }),
+        "dr-simulate": ("POST", "/v1/baremetal/dr-simulate", {
+            "scenario": getattr(args, "scenario", "provider"),
+            "target": getattr(args, "target", ""),
+        }, None),
     }
 
 
@@ -1891,6 +1898,11 @@ def _local_baremetal_advisor_handlers(plane, args):
             provider=getattr(args, "provider", ""),
             max_monthly_eur=getattr(args, "max_monthly_eur", None),
             limit=getattr(args, "limit", 25),
+        ),
+        "dr-simulate": lambda: eu_baremetal.simulate_dr_failover(
+            plane,
+            scenario=getattr(args, "scenario", "provider"),
+            target=getattr(args, "target", ""),
         ),
     }
 

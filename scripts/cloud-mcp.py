@@ -327,6 +327,11 @@ _TOOL_SPECS = [
         "description": "Read-only EU dedicated server hardware benchmark & EUR price/performance index across all 8 EU hosters.",
         "inputSchema": {"type": "object", "properties": {"workload": {"type": "string"}, "provider": {"type": "string"}, "max_monthly_eur": {"type": "number"}, "limit": {"type": "integer"}}},
     },
+    {
+        "name": "swirl_baremetal_dr_simulate",
+        "description": "Read-only EU bare-metal DR failover drill simulator computing quorum survival, surviving capacity & RTO runbook.",
+        "inputSchema": {"type": "object", "properties": {"scenario": {"type": "string"}, "target": {"type": "string"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1656,6 +1661,11 @@ class McpServer:
             provider=str(a.get("provider") or ""),
             max_monthly_eur=float(a["max_monthly_eur"]) if a.get("max_monthly_eur") is not None else None,
             limit=int(a.get("limit") or 25),
+        ),
+        "swirl_baremetal_dr_simulate": lambda self, a: eu_baremetal.simulate_dr_failover(
+            self.plane,
+            scenario=str(a.get("scenario") or "provider"),
+            target=str(a.get("target") or ""),
         ),
     }
 
