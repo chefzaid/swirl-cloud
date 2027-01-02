@@ -213,6 +213,21 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.proj_key = self.plane.create_api_key(
             org_id="acme", project_id="web", name="proj-dev", role="developer", actor="platform-admin", actor_role="admin",
         )["token"]
+        class _MockLiveK8s:
+            available = True
+
+            def get_cluster_capacity(self):
+                return {
+                    "available": True,
+                    "nodes": [{"name": "eu-node-01"}],
+                    "totals": {
+                        "cpuRequestPct": 79.5,
+                        "memoryRequestPct": 72.0,
+                        "allocatableCpuCores": 16.0,
+                        "allocatableMemoryGiB": 64.0,
+                    },
+                }
+
         self.srv = ThreadingHTTPServer(
             ("127.0.0.1", 0),
             CLOUD_API.make_handler(
@@ -221,6 +236,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
                     "admin-tok": {"actor": "platform-admin", "role": "admin", "org_id": None, "project_id": None},
                     "viewer-tok": {"actor": "auditor", "role": "viewer", "org_id": None, "project_id": None},
                 },
+                live_k8s=_MockLiveK8s(),
             ),
         )
         self.port = self.srv.server_port
@@ -292,7 +308,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(18, len(bm_tools))
+        self.assertEqual(19, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -310,6 +326,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_auction_matches", {}),
             ("swirl_baremetal_maintenance_plan", {"target_os": "ubuntu-24.04-lts"}),
             ("swirl_baremetal_scale_advisor", {"cpu_pct": 88.0, "ram_pct": 82.0, "nodes": 1}),
+            ("swirl_baremetal_failover_plan", {"base_domain": "infra.example.eu", "bgp_asn": 64520}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -512,7 +529,13 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         cp_waves = [w for w in mp_res["waves"] if w["role"] == "control-plane"]
         self.assertTrue(all(w["serialQuorumGuard"] and w["serverCount"] == 1 for w in cp_waves))
 
-        # Live cluster capacity -> anti-correlated EU bare-metal Scale-Up Advisor
+        # Live cluster capacity -> anti-correlated EU bare-metal Scale-Up Advisor (live ctx.k8s_client + overrides)
+        st_sa_live, sa_live = self._req("GET", "/v1/baremetal/scale-advisor")
+        self.assertEqual(200, st_sa_live)
+        self.assertTrue(sa_live["liveTelemetrySource"])
+        self.assertEqual("scale-soon", sa_live["pressureTier"])
+        self.assertEqual(79.5, sa_live["clusterTelemetry"]["cpuRequestPct"])
+        self.assertTrue(sa_live["scaleRecommended"])
         st_sa, sa_res = self._req("GET", "/v1/baremetal/scale-advisor?cpu_pct=88&ram_pct=84&nodes=1&target_pct=65")
         self.assertEqual(200, st_sa)
         self.assertEqual("critical", sa_res["pressureTier"])
@@ -525,7 +548,20 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertEqual("healthy", sa_ok["pressureTier"])
         self.assertFalse(sa_ok["scaleRecommended"])
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, bmc, power, summary, burn-in-script)
+        # DNS PTR, Floating/Failover IP & MetalLB BGP Failover Planner
+        self.assertIn("/v1/baremetal/failover-plan", oa["paths"])
+        st_fp, fp_res = self._req("GET", "/v1/baremetal/failover-plan?base_domain=infra.example.eu&bgp_asn=64520")
+        self.assertEqual(200, st_fp)
+        self.assertEqual("A", fp_res["grade"])
+        self.assertTrue(fp_res["crossProviderFailoverReady"])
+        self.assertEqual("infra.example.eu", fp_res["baseDomain"])
+        self.assertEqual(64520, fp_res["bgpAsn"])
+        self.assertGreaterEqual(len(fp_res["ptrRecords"]), 6)
+        self.assertTrue(all(p["crossProvider"] for p in fp_res["failoverPairs"]))
+        self.assertIn("myASN: 64520", fp_res["metallbBgpYaml"])
+        self.assertEqual(64, len(fp_res["planSha256"]))
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -535,6 +571,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "compliance-report"],
             ["baremetal", "maintenance-plan", "--target-os", "ubuntu-24.04-lts"],
             ["baremetal", "scale-advisor", "--cpu-pct", "82", "--ram-pct", "78", "--nodes", "1"],
+            ["baremetal", "failover-plan", "--base-domain", "infra.example.eu", "--bgp-asn", "64520"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],
