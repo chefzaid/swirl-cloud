@@ -858,6 +858,162 @@ def bind_provider_credentials(
     }
 
 
+CLUSTER_BLUEPRINTS: dict[str, dict[str, Any]] = {
+    "ha-control-plane-3": {
+        "id": "ha-control-plane-3",
+        "title": "3-Node Sovereign HA Control Plane (Cross-Hoster)",
+        "description": "Zero single-hoster lock-in: 3 K3s/etcd control-plane nodes spread across OVHcloud (FR), Scaleway (FR), and Hetzner (DE).",
+        "nodes": [
+            {"suffix": "cp-ovh-01", "provider": "ovhcloud", "sku": "ovh-advance-2", "datacenter": "GRA", "k3s_role": "control-plane"},
+            {"suffix": "cp-scw-02", "provider": "scaleway", "sku": "scw-em-a610r-nvme", "datacenter": "fr-par-1", "k3s_role": "control-plane"},
+            {"suffix": "cp-hz-03", "provider": "hetzner", "sku": "hetzner-ax42", "datacenter": "FSN1", "k3s_role": "control-plane"},
+        ],
+    },
+    "cozystack-iaas-5": {
+        "id": "cozystack-iaas-5",
+        "title": "5-Node Cozystack / KubeVirt + Longhorn IaaS Cluster",
+        "description": "3 cross-hoster control planes + 2 high-RAM NVMe hypervisors across FR/DE/FI/NL (OVHcloud, Scaleway, Hetzner, Leaseweb).",
+        "nodes": [
+            {"suffix": "cp-ovh-01", "provider": "ovhcloud", "sku": "ovh-advance-2", "datacenter": "GRA", "k3s_role": "control-plane"},
+            {"suffix": "cp-scw-02", "provider": "scaleway", "sku": "scw-em-a610r-nvme", "datacenter": "fr-par-1", "k3s_role": "control-plane"},
+            {"suffix": "cp-hz-03", "provider": "hetzner", "sku": "hetzner-ax42", "datacenter": "FSN1", "k3s_role": "control-plane"},
+            {"suffix": "hv-hz-01", "provider": "hetzner", "sku": "hetzner-ax102", "datacenter": "HEL1", "k3s_role": "hypervisor"},
+            {"suffix": "hv-lsw-02", "provider": "leaseweb", "sku": "lsw-epyc-16c-128g", "datacenter": "AMS-01", "k3s_role": "hypervisor"},
+        ],
+    },
+    "sovereign-ai-cluster": {
+        "id": "sovereign-ai-cluster",
+        "title": "Sovereign HA Control Plane + Token-Free AI GPU Node",
+        "description": "3-node EU HA control plane paired with a dedicated RTX GPU server for private Ollama/vLLM inference with zero per-token fees.",
+        "nodes": [
+            {"suffix": "cp-ovh-01", "provider": "ovhcloud", "sku": "ovh-advance-2", "datacenter": "GRA", "k3s_role": "control-plane"},
+            {"suffix": "cp-scw-02", "provider": "scaleway", "sku": "scw-em-a610r-nvme", "datacenter": "fr-par-1", "k3s_role": "control-plane"},
+            {"suffix": "cp-hz-03", "provider": "hetzner", "sku": "hetzner-ax42", "datacenter": "FSN1", "k3s_role": "control-plane"},
+            {"suffix": "gpu-hz-01", "provider": "hetzner", "sku": "hetzner-gex44-gpu", "datacenter": "FSN1", "k3s_role": "gpu"},
+        ],
+    },
+    "zero-lockin-dr-pair": {
+        "id": "zero-lockin-dr-pair",
+        "title": "Cross-Hoster Active + Off-Site DR Standby Pair",
+        "description": "Primary production node at OVHcloud (Gravelines FR) paired with warm DR standby at Hetzner (Helsinki FI).",
+        "nodes": [
+            {"suffix": "prod-ovh-01", "provider": "ovhcloud", "sku": "ovh-advance-2", "datacenter": "GRA", "k3s_role": "control-plane"},
+            {"suffix": "dr-hz-01", "provider": "hetzner", "sku": "hetzner-ax52", "datacenter": "HEL1", "k3s_role": "dr-standby"},
+        ],
+    },
+}
+
+
+def list_cluster_blueprints(*, catalog_path=None) -> dict[str, Any]:
+    """List curated multi-hoster sovereign European dedicated cluster blueprints with live EUR pricing."""
+    items: list[dict[str, Any]] = []
+    for bp in CLUSTER_BLUEPRINTS.values():
+        total_eur = 0.0
+        total_cores = 0
+        total_ram = 0
+        provs: set[str] = set()
+        for n in bp["nodes"]:
+            off = _lookup_offering(n["provider"], n["sku"], catalog_path)
+            total_eur += float(off["monthlyEur"])
+            total_cores += int(off["cores"])
+            total_ram += int(off["ramGib"])
+            provs.add(n["provider"])
+        items.append({
+            "id": bp["id"],
+            "title": bp["title"],
+            "description": bp["description"],
+            "nodeCount": len(bp["nodes"]),
+            "providers": sorted(provs),
+            "totalMonthlyEur": round(total_eur, 2),
+            "totalCores": total_cores,
+            "totalRamGib": total_ram,
+            "nodes": bp["nodes"],
+        })
+    return {"count": len(items), "items": items}
+
+
+def _clean_blueprint_prefix(prefix: str) -> str:
+    slug = re.sub(r"[^a-z0-9-]", "-", (prefix or "eu-prod").strip().lower()).strip("-")[:24]
+    if len(slug) < 2:
+        raise BareMetalError(f"Invalid cluster prefix {prefix!r}")
+    return slug
+
+
+def plan_cluster_blueprint(
+    plane: cp.CloudControlPlane,
+    blueprint_id: str,
+    *,
+    prefix: str = "eu-prod",
+    disk_layout: str = "raid1-nvme-luks",
+    mode: str = "order",
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Preview a multi-hoster EU physical cluster blueprint: EUR spend, resilience score & OpenTofu HCL."""
+    ensure_baremetal_schema(plane)
+    bp = CLUSTER_BLUEPRINTS.get((blueprint_id or "").strip().lower())
+    if not bp:
+        raise BareMetalError(f"Unknown cluster blueprint {blueprint_id!r}; allowed: {sorted(CLUSTER_BLUEPRINTS)}")
+    clean_pfx = _clean_blueprint_prefix(prefix)
+    planned_srvs: list[dict[str, Any]] = []
+    topo_nodes: list[dict[str, Any]] = []
+    for n in bp["nodes"]:
+        _, meta = _lookup_provider(n["provider"], catalog_path)
+        off = _lookup_offering(n["provider"], n["sku"], catalog_path)
+        dc_country = next(d["country"] for d in meta["datacenters"] if d["id"] == n["datacenter"])
+        hostname = f"{clean_pfx}-{n['suffix']}"[:63]
+        planned_srvs.append({
+            "provider": n["provider"], "sku": n["sku"], "hostname": hostname, "datacenter": n["datacenter"],
+            "country": dc_country, "k3s_role": n["k3s_role"], "os_template": meta["osTemplates"][0],
+            "disk_layout": disk_layout, "vlan_id": "", "cores": off["cores"], "ram_gib": off["ramGib"],
+            "usable_storage_gib": off["storageGib"], "gpu_count": off["gpuCount"],
+            "monthly_eur": 0.0 if mode == "adopt" else float(off["monthlyEur"]),
+        })
+        topo_nodes.append({"provider": n["provider"], "datacenter": n["datacenter"], "country": dc_country, "hostname": hostname})
+    resilience = bm_cat.analyze_topology_resilience(topo_nodes)
+    tofu_hcl = render_baremetal_tofu_hcl(planned_srvs)
+    total_eur = round(sum(s["monthly_eur"] for s in planned_srvs), 2)
+    plan = {
+        "blueprintId": bp["id"], "title": bp["title"], "prefix": clean_pfx, "mode": mode,
+        "nodeCount": len(planned_srvs), "totalMonthlyEur": total_eur,
+        "totalCores": sum(s["cores"] for s in planned_srvs), "totalRamGib": sum(s["ram_gib"] for s in planned_srvs),
+        "totalUsableStorageGib": sum(s["usable_storage_gib"] for s in planned_srvs),
+        "totalGpus": sum(s["gpu_count"] for s in planned_srvs),
+        "resilience": resilience, "nodes": planned_srvs, "tofuHcl": tofu_hcl,
+    }
+    plan["planSha256"] = sha256_canonical_json({"blueprint": bp["id"], "nodes": planned_srvs})
+    return plan
+
+
+def apply_cluster_blueprint(
+    plane: cp.CloudControlPlane,
+    blueprint_id: str,
+    *,
+    prefix: str = "eu-prod",
+    disk_layout: str = "raid1-nvme-luks",
+    mode: str = "order",
+    approved_by: str | None = None,
+    dry_run: bool = False,
+    actor: str = "admin",
+    role: str = "admin",
+    catalog_path=None,
+    now=None,
+) -> dict[str, Any]:
+    """Provision all nodes in a sovereign EU multi-hoster cluster blueprint under full budget/approval gates."""
+    plan = plan_cluster_blueprint(plane, blueprint_id, prefix=prefix, disk_layout=disk_layout, mode=mode, catalog_path=catalog_path)
+    if dry_run:
+        return {"dryRun": True, "plan": plan, "provisioned": []}
+    provisioned: list[dict[str, Any]] = []
+    for node in plan["nodes"]:
+        res = provision_server(
+            plane, provider=node["provider"], sku=node["sku"], hostname=node["hostname"],
+            datacenter=node["datacenter"], k3s_role=node["k3s_role"], os_template=node["os_template"],
+            disk_layout=disk_layout, mode=mode, approved_by=approved_by, dry_run=False,
+            actor=actor, role=role, catalog_path=catalog_path, now=now,
+        )
+        provisioned.append(res["server"])
+    return {"dryRun": False, "blueprintId": plan["blueprintId"], "provisionedCount": len(provisioned), "totalMonthlyEur": plan["totalMonthlyEur"], "resilience": plan["resilience"], "servers": provisioned}
+
+
 def render_burn_in_collector_script(server: dict[str, Any]) -> dict[str, Any]:
     """Generate a self-contained read-only SSH probe that emits burn-in JSON for a physical server."""
     hostname = server["hostname"]

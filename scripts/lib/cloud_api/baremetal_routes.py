@@ -251,6 +251,42 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
     return False
 
 
+def _handle_blueprints_route(ctx: RouteContext, handler, method: str, parts: list[str], principal: dict) -> bool:
+    if len(parts) == 3 and method == "GET":
+        return bool(handler._send(200, eu_baremetal.list_cluster_blueprints()))
+    if len(parts) == 4 and method == "POST":
+        body = handler._read_json()
+        if parts[3] == "plan":
+            res = eu_baremetal.plan_cluster_blueprint(
+                ctx.plane, str(body.get("blueprint_id") or ""),
+                prefix=str(body.get("prefix") or "eu-prod"),
+                disk_layout=str(body.get("disk_layout") or "raid1-nvme-luks"),
+                mode=str(body.get("mode") or "order"),
+            )
+            return bool(handler._send(200, res))
+        if parts[3] == "apply":
+            actor, role = _require_bm_admin(principal, allow_operator=False)
+            res = eu_baremetal.apply_cluster_blueprint(
+                ctx.plane, str(body.get("blueprint_id") or ""),
+                prefix=str(body.get("prefix") or "eu-prod"),
+                disk_layout=str(body.get("disk_layout") or "raid1-nvme-luks"),
+                mode=str(body.get("mode") or "order"),
+                approved_by=str(body.get("approved_by") or "").strip() or None,
+                dry_run=_strict_bool(body, "dry_run", False),
+                actor=actor, role=role,
+            )
+            return bool(handler._send(200 if res["dryRun"] else 201, res))
+    return False
+
+
+def _handle_servers_route(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
+    if len(parts) == 3:
+        return _handle_servers_collection(ctx, handler, method, parsed, principal)
+    if len(parts) == 5:
+        return _handle_server_item_route(ctx, handler, method, parts, principal)
+    return False
+
+
 def dispatch_baremetal_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     """Dispatch /v1/baremetal/* routes."""
     if len(parts) < 3 or parts[1] != "baremetal":
@@ -258,13 +294,10 @@ def dispatch_baremetal_routes(ctx: RouteContext, handler, method: str, parsed, p
     sub = parts[2]
     if sub == "providers":
         return _handle_providers_route(ctx, handler, method, parts, principal)
+    if sub == "blueprints":
+        return _handle_blueprints_route(ctx, handler, method, parts, principal)
     if sub == "offerings" and len(parts) == 3 and method == "GET":
         return _handle_offerings_get(handler, parsed)
     if sub == "servers":
-        if len(parts) == 3:
-            return _handle_servers_collection(ctx, handler, method, parsed, principal)
-        if len(parts) == 5:
-            return _handle_server_item_route(ctx, handler, method, parts, principal)
-    if _handle_fleet_read_routes(ctx, handler, method, parsed, parts):
-        return True
-    return _handle_recommend_and_topology(ctx, handler, method, parts, principal)
+        return _handle_servers_route(ctx, handler, method, parsed, parts, principal)
+    return _handle_fleet_read_routes(ctx, handler, method, parsed, parts) or _handle_recommend_and_topology(ctx, handler, method, parts, principal)
