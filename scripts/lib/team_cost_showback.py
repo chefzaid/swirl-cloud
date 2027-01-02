@@ -149,6 +149,19 @@ def _build_team_entries(
     return teams_out
 
 
+def _allocate_overhead_totals(overhead_mode: str, platform_total: Decimal, direct_sum: Decimal, overhead_total: Decimal, direct_by_team: dict, by_team_env: dict, by_team_app: dict) -> dict:
+    if overhead_mode == "proportional":
+        return _distribute_exact_cents(platform_total, direct_by_team)
+    direct_cents = _distribute_exact_cents(_round_cents(direct_sum), direct_by_team) if direct_sum > 0 else {
+        k: Decimal("0.00") for k in direct_by_team
+    }
+    allocated = dict(direct_cents)
+    allocated["platform"] = _round_cents(allocated.get("platform", Decimal("0.00")) + overhead_total)
+    by_team_env.setdefault("platform", {})
+    by_team_app.setdefault("platform", {})
+    return allocated
+
+
 def compute_team_showback(
     *,
     node_monthly_costs: dict[str, float | str | Decimal],
@@ -161,22 +174,12 @@ def compute_team_showback(
     currency: str = "EUR",
     overhead_mode: str = "proportional",
 ) -> dict:
-    """Compute monthly cost attribution by team, environment, and application.
-
-    overhead_mode:
-      - 'proportional': distributes idle node capacity + shared costs in exact
-        proportion to each team's direct workload cost so every euro of the
-        platform total is attributed across active teams.
-      - 'platform': keeps idle + shared costs under the 'platform' team while
-        still summing to the exact platform total.
-    """
+    """Compute monthly cost attribution by team, environment, and application."""
     if overhead_mode not in ("proportional", "platform"):
         raise TeamCostError(f"Unsupported overhead_mode {overhead_mode!r}; expected 'proportional' or 'platform'")
-
     node_total = sum((_dec(v) for v in node_monthly_costs.values()), Decimal(0))
     shared_total = sum((_dec(v) for v in (shared_monthly_costs or {}).values()), Decimal(0))
     platform_total = _round_cents(node_total + shared_total)
-
     direct_by_team, by_team_env, by_team_app = _aggregate_team_direct_costs(
         workloads, app_owners=app_owners, owner_to_team=owner_to_team, namespace_teams=namespace_teams,
     )
@@ -185,34 +188,22 @@ def compute_team_showback(
         scale = (node_total / direct_sum) if node_total > 0 else Decimal(0)
         direct_by_team = {t: v * scale for t, v in direct_by_team.items()}
         direct_sum = node_total
-
     idle_total = max(Decimal(0), node_total - direct_sum)
     overhead_total = max(Decimal(0), platform_total - _round_cents(direct_sum))
-
     if not direct_by_team:
         direct_by_team = {"platform": Decimal(0)}
         by_team_env.setdefault("platform", {})
         by_team_app.setdefault("platform", {})
-
-    if overhead_mode == "proportional":
-        allocated_totals = _distribute_exact_cents(platform_total, direct_by_team)
-    else:
-        direct_cents = _distribute_exact_cents(_round_cents(direct_sum), direct_by_team) if direct_sum > 0 else {
-            k: Decimal("0.00") for k in direct_by_team
-        }
-        allocated_totals = dict(direct_cents)
-        allocated_totals["platform"] = _round_cents(allocated_totals.get("platform", Decimal("0.00")) + overhead_total)
-        by_team_env.setdefault("platform", {})
-        by_team_app.setdefault("platform", {})
-
+    allocated_totals = _allocate_overhead_totals(
+        overhead_mode, platform_total, direct_sum, overhead_total, direct_by_team, by_team_env, by_team_app,
+    )
     teams_out = _build_team_entries(
         allocated_totals, direct_by_team, by_team_env, by_team_app,
         platform_total=platform_total, team_departments=team_departments, currency=currency,
     )
     sum_of_teams = _round_cents(sum((_dec(t["total_monthly_cost"]) for t in teams_out), Decimal(0)))
     return {
-        "currency": currency,
-        "overhead_mode": overhead_mode,
+        "currency": currency, "overhead_mode": overhead_mode,
         "node_monthly_cost": float(_round_cents(node_total)),
         "shared_monthly_cost": float(_round_cents(shared_total)),
         "idle_monthly_cost": float(_round_cents(idle_total)),

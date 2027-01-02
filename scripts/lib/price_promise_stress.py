@@ -39,6 +39,39 @@ def _nonneg_finite_float(value: object, label: str) -> float:
     return num
 
 
+def _evaluate_contract_shock(c: dict, factor: float) -> dict:
+    cid = str(c["contract_id"])
+    model = str(c["hardware_model"])
+    if model not in ALLOWED_MODELS:
+        raise PricingStressError(f"Unknown hardware_model {model!r} on contract {cid!r}")
+    platform_fee = round(_nonneg_finite_float(c["platform_fee_eur"], f"{cid}.platform_fee_eur"), 2)
+    base_hw_cost = round(_nonneg_finite_float(c.get("base_hardware_cost_eur", 0.0), f"{cid}.base_hardware_cost_eur"), 2)
+    op_overhead = round(_nonneg_finite_float(c.get("support_delivery_cost_eur", 0.0), f"{cid}.support_delivery_cost_eur"), 2)
+
+    if model == "byos":
+        new_hw_cost, customer_hw_bill, customer_total, hw_passthrough_delta = 0.0, 0.0, platform_fee, 0.0
+    elif model == "owned-or-committed":
+        new_hw_cost = base_hw_cost
+        customer_hw_bill = round(_nonneg_finite_float(c.get("billed_hardware_eur", base_hw_cost), f"{cid}.billed_hardware_eur"), 2)
+        customer_total, hw_passthrough_delta = round(platform_fee + customer_hw_bill, 2), 0.0
+    elif model == "rented-passthrough":
+        new_hw_cost = round(base_hw_cost * factor, 2)
+        customer_hw_bill = new_hw_cost
+        customer_total, hw_passthrough_delta = round(platform_fee + customer_hw_bill, 2), round(new_hw_cost - base_hw_cost, 2)
+    else:  # fixed-all-in-rented (anti-pattern)
+        new_hw_cost = round(base_hw_cost * factor, 2)
+        customer_hw_bill = round(_nonneg_finite_float(c.get("billed_hardware_eur", base_hw_cost), f"{cid}.billed_hardware_eur"), 2)
+        customer_total, hw_passthrough_delta = round(platform_fee + customer_hw_bill, 2), 0.0
+
+    gross_margin = round(customer_total - new_hw_cost - op_overhead, 2)
+    return {
+        "contract_id": cid, "hardware_model": model, "fixed_platform_fee_eur": platform_fee,
+        "base_hardware_cost_eur": base_hw_cost, "shocked_hardware_cost_eur": new_hw_cost,
+        "customer_hardware_line_eur": customer_hw_bill, "passthrough_delta_shown_eur": hw_passthrough_delta,
+        "customer_total_eur": customer_total, "gross_margin_eur": gross_margin, "profitable": gross_margin >= 0.0,
+    }
+
+
 def simulate_server_cost_shock(
     contracts: list[dict],
     *,
@@ -47,62 +80,8 @@ def simulate_server_cost_shock(
     """Simulate an upstream rented-server price increase across a portfolio of contracts."""
     shock_pct = _nonneg_finite_float(rented_server_increase_pct, "rented_server_increase_pct")
     factor = 1.0 + (shock_pct / 100.0)
-    results: list[dict] = []
-    underwater: list[str] = []
-
-    for c in contracts:
-        cid = str(c["contract_id"])
-        model = str(c["hardware_model"])
-        if model not in ALLOWED_MODELS:
-            raise PricingStressError(f"Unknown hardware_model {model!r} on contract {cid!r}")
-        platform_fee = round(_nonneg_finite_float(c["platform_fee_eur"], f"{cid}.platform_fee_eur"), 2)
-        base_hw_cost = round(_nonneg_finite_float(c.get("base_hardware_cost_eur", 0.0), f"{cid}.base_hardware_cost_eur"), 2)
-        op_overhead = round(_nonneg_finite_float(c.get("support_delivery_cost_eur", 0.0), f"{cid}.support_delivery_cost_eur"), 2)
-
-        if model == "byos":
-            new_hw_cost = 0.0
-            customer_hw_bill = 0.0
-            customer_total = platform_fee
-            hw_passthrough_delta = 0.0
-        elif model == "owned-or-committed":
-            new_hw_cost = base_hw_cost
-            customer_hw_bill = round(
-                _nonneg_finite_float(c.get("billed_hardware_eur", base_hw_cost), f"{cid}.billed_hardware_eur"),
-                2,
-            )
-            customer_total = round(platform_fee + customer_hw_bill, 2)
-            hw_passthrough_delta = 0.0
-        elif model == "rented-passthrough":
-            new_hw_cost = round(base_hw_cost * factor, 2)
-            customer_hw_bill = new_hw_cost
-            customer_total = round(platform_fee + customer_hw_bill, 2)
-            hw_passthrough_delta = round(new_hw_cost - base_hw_cost, 2)
-        else:  # fixed-all-in-rented (anti-pattern)
-            new_hw_cost = round(base_hw_cost * factor, 2)
-            customer_hw_bill = round(
-                _nonneg_finite_float(c.get("billed_hardware_eur", base_hw_cost), f"{cid}.billed_hardware_eur"),
-                2,
-            )
-            customer_total = round(platform_fee + customer_hw_bill, 2)
-            hw_passthrough_delta = 0.0
-
-        gross_margin = round(customer_total - new_hw_cost - op_overhead, 2)
-        if gross_margin < 0.0:
-            underwater.append(cid)
-
-        results.append({
-            "contract_id": cid,
-            "hardware_model": model,
-            "fixed_platform_fee_eur": platform_fee,
-            "base_hardware_cost_eur": base_hw_cost,
-            "shocked_hardware_cost_eur": new_hw_cost,
-            "customer_hardware_line_eur": customer_hw_bill,
-            "passthrough_delta_shown_eur": hw_passthrough_delta,
-            "customer_total_eur": customer_total,
-            "gross_margin_eur": gross_margin,
-            "profitable": gross_margin >= 0.0,
-        })
-
+    results = [_evaluate_contract_shock(c, factor) for c in contracts]
+    underwater = [r["contract_id"] for r in results if not r["profitable"]]
     return {
         "rented_server_increase_pct": shock_pct,
         "total_contracts": len(results),

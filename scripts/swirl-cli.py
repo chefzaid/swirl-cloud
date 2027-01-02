@@ -275,39 +275,7 @@ def parse_tags(items):
     return tags
 
 
-def _add_governance_parsers(sub):
-    sizes_p = sub.add_parser("sizes", help="List canonical fixed-price sizes")
-    sizes_p.add_argument("--category", choices=cloud_sizes.CATEGORIES)
-
-    quota_p = sub.add_parser("quota", help="Show or update project quota")
-    quota_sub = quota_p.add_subparsers(dest="action", required=True)
-    quota_sub.add_parser("show")
-    qset = quota_sub.add_parser("set")
-    for flag in ("--vcpu", "--memory-mib", "--volume-gib", "--bucket-gib", "--resources", "--public-ips", "--loadbalancers", "--gpus"):
-        qset.add_argument(flag, type=int)
-    qset.add_argument("--monthly-ceiling-eur", type=float)
-
-    sub.add_parser("price-promise", help="Show published price promise and EUR price history ledger")
-
-    rc_p = sub.add_parser("rate-card", help="Show, update or reset the enterprise pricing rate card")
-    rc_sub = rc_p.add_subparsers(dest="action", required=True)
-    rc_sub.add_parser("show")
-    rc_set = rc_sub.add_parser("set")
-    rc_set.add_argument("--currency", help="ISO 4217 currency code (e.g. EUR, CHF, GBP)")
-    rc_set.add_argument("--metering", action="append", default=[], help="KEY=VALUE metering unit rate (repeatable)")
-    rc_set.add_argument("--price", action="append", default=[], help="CATEGORY/SIZE=VALUE monthly price (repeatable)")
-    rc_set.add_argument("--from-json", help="Load a full rate-card JSON file (replaces current overrides)")
-    rc_sub.add_parser("reset")
-
-    sub.add_parser("driver-capabilities", help="Show which resource kinds the active driver can provision")
-
-    im_p = sub.add_parser("image-manifests", help="Render declarative CDI DataVolume/DataSource manifests for golden VM images")
-    im_p.add_argument("--arch", choices=("x86_64", "arm64"), default="x86_64")
-    im_p.add_argument("--namespace", default="swirl-vm-images")
-    im_p.add_argument("--storage-class", default="longhorn")
-    im_p.add_argument("--registry-prefix", default="registry.example.com/swirl-vm-images")
-    im_p.add_argument("--yaml", action="store_true", help="Print raw multi-document YAML instead of JSON")
-
+def _add_org_policy_and_network_parsers(sub):
     org_p = sub.add_parser("org", help="Manage organization-wide quotas, spending policy, and suspension")
     org_sub = org_p.add_subparsers(dest="action", required=True)
     org_sub.add_parser("quotas")
@@ -350,6 +318,41 @@ def _add_governance_parsers(sub):
     preq.add_argument("--endpoint-resource", dest="endpoint_resource_id")
     preq.add_argument("--endpoint-port", dest="endpoint_port", type=int)
     peer_sub.add_parser("approve").add_argument("peering_id")
+
+
+def _add_governance_parsers(sub):
+    sizes_p = sub.add_parser("sizes", help="List canonical fixed-price sizes")
+    sizes_p.add_argument("--category", choices=cloud_sizes.CATEGORIES)
+
+    quota_p = sub.add_parser("quota", help="Show or update project quota")
+    quota_sub = quota_p.add_subparsers(dest="action", required=True)
+    quota_sub.add_parser("show")
+    qset = quota_sub.add_parser("set")
+    for flag in ("--vcpu", "--memory-mib", "--volume-gib", "--bucket-gib", "--resources", "--public-ips", "--loadbalancers", "--gpus"):
+        qset.add_argument(flag, type=int)
+    qset.add_argument("--monthly-ceiling-eur", type=float)
+
+    sub.add_parser("price-promise", help="Show published price promise and EUR price history ledger")
+
+    rc_p = sub.add_parser("rate-card", help="Show, update or reset the enterprise pricing rate card")
+    rc_sub = rc_p.add_subparsers(dest="action", required=True)
+    rc_sub.add_parser("show")
+    rc_set = rc_sub.add_parser("set")
+    rc_set.add_argument("--currency", help="ISO 4217 currency code (e.g. EUR, CHF, GBP)")
+    rc_set.add_argument("--metering", action="append", default=[], help="KEY=VALUE metering unit rate (repeatable)")
+    rc_set.add_argument("--price", action="append", default=[], help="CATEGORY/SIZE=VALUE monthly price (repeatable)")
+    rc_set.add_argument("--from-json", help="Load a full rate-card JSON file (replaces current overrides)")
+    rc_sub.add_parser("reset")
+
+    sub.add_parser("driver-capabilities", help="Show which resource kinds the active driver can provision")
+
+    im_p = sub.add_parser("image-manifests", help="Render declarative CDI DataVolume/DataSource manifests for golden VM images")
+    im_p.add_argument("--arch", choices=("x86_64", "arm64"), default="x86_64")
+    im_p.add_argument("--namespace", default="swirl-vm-images")
+    im_p.add_argument("--storage-class", default="longhorn")
+    im_p.add_argument("--registry-prefix", default="registry.example.com/swirl-vm-images")
+    im_p.add_argument("--yaml", action="store_true", help="Print raw multi-document YAML instead of JSON")
+    _add_org_policy_and_network_parsers(sub)
 
 
 def _add_postgres_kind_parsers(rsub):
@@ -1825,31 +1828,8 @@ def _run_local_project_ops(plane, args):
     return _print_json(fn()) if fn is not None else None
 
 
-def _run_local_baremetal_read(plane, args):
-    handlers = {
-        "providers": lambda: eu_baremetal.list_provider_accounts(plane),
-        "servers": lambda: {"items": eu_baremetal.list_servers(plane)},
-        "summary": lambda: eu_baremetal.summarize_fleet_finops(plane),
-        "network-plan": lambda: eu_baremetal.render_private_network_plan(plane, provider=args.provider),
-        "tofu-export": lambda: (lambda fl: {"serverCount": len(fl), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fl)})(eu_baremetal.list_servers(plane, include_decommissioned=False)),
-        "ansible-inventory": lambda: eu_baremetal.render_ansible_inventory(
-            plane, include_quarantined=bool(getattr(args, "include_quarantined", False)),
-            ansible_user=getattr(args, "ansible_user", "swirl"),
-        ),
-        "wipe-certificates": lambda: (lambda cs: {"count": len(cs), "items": cs})(eu_baremetal.list_wipe_certificates(plane)),
-        "topology": lambda: bm_cat.analyze_topology_resilience([{"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"]} for s in eu_baremetal.list_servers(plane)]),
-        "burn-in-script": lambda: eu_baremetal.render_burn_in_collector_script(eu_baremetal.get_server(plane, args.server_id)),
-        "order-payload": lambda: eu_baremetal.build_server_order_payload(plane, args.server_id),
-        "blueprints": lambda: eu_baremetal.list_cluster_blueprints(),
-        "blueprint-plan": lambda: eu_baremetal.plan_cluster_blueprint(plane, args.blueprint, prefix=args.prefix),
-        "tco": lambda: eu_baremetal.compute_fleet_tco(plane, months=getattr(args, "months", 12)),
-        "compliance-report": lambda: eu_baremetal.build_baremetal_compliance_report(plane),
-        "watchlists": lambda: eu_baremetal.list_auction_watchlists(plane),
-        "auction-matches": lambda: eu_baremetal.evaluate_auction_watchlists(plane, include_live_auction=bool(getattr(args, "live", False))),
-        "maintenance-plan": lambda: eu_baremetal.build_maintenance_plan(
-            plane, target_os=getattr(args, "target_os", "ubuntu-24.04-lts"),
-            max_concurrent_workers=getattr(args, "max_concurrent", 1),
-        ),
+def _local_baremetal_advisor_handlers(plane, args):
+    return {
         "scale-advisor": lambda: eu_baremetal.advise_baremetal_expansion(
             plane, cpu_pct_override=getattr(args, "cpu_pct", None), ram_pct_override=getattr(args, "ram_pct", None),
             node_count_override=getattr(args, "nodes", None), target_pct=getattr(args, "target_pct", 65.0),
@@ -1891,6 +1871,34 @@ def _run_local_baremetal_read(plane, args):
             target_provider=getattr(args, "target_provider", ""),
             max_monthly_eur=getattr(args, "max_monthly_eur", None),
         ),
+    }
+
+
+def _run_local_baremetal_read(plane, args):
+    handlers = {
+        "providers": lambda: eu_baremetal.list_provider_accounts(plane),
+        "servers": lambda: {"items": eu_baremetal.list_servers(plane)},
+        "summary": lambda: eu_baremetal.summarize_fleet_finops(plane),
+        "network-plan": lambda: eu_baremetal.render_private_network_plan(plane, provider=args.provider),
+        "tofu-export": lambda: (lambda fl: {"serverCount": len(fl), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fl)})(eu_baremetal.list_servers(plane, include_decommissioned=False)),
+        "ansible-inventory": lambda: eu_baremetal.render_ansible_inventory(
+            plane, include_quarantined=bool(getattr(args, "include_quarantined", False)),
+            ansible_user=getattr(args, "ansible_user", "swirl"),
+        ),
+        "wipe-certificates": lambda: (lambda cs: {"count": len(cs), "items": cs})(eu_baremetal.list_wipe_certificates(plane)),
+        "topology": lambda: bm_cat.analyze_topology_resilience([{"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"]} for s in eu_baremetal.list_servers(plane)]),
+        "burn-in-script": lambda: eu_baremetal.render_burn_in_collector_script(eu_baremetal.get_server(plane, args.server_id)),
+        "order-payload": lambda: eu_baremetal.build_server_order_payload(plane, args.server_id),
+        "blueprints": lambda: eu_baremetal.list_cluster_blueprints(),
+        "blueprint-plan": lambda: eu_baremetal.plan_cluster_blueprint(plane, args.blueprint, prefix=args.prefix),
+        "tco": lambda: eu_baremetal.compute_fleet_tco(plane, months=getattr(args, "months", 12)),
+        "compliance-report": lambda: eu_baremetal.build_baremetal_compliance_report(plane),
+        "watchlists": lambda: eu_baremetal.list_auction_watchlists(plane),
+        "auction-matches": lambda: eu_baremetal.evaluate_auction_watchlists(plane, include_live_auction=bool(getattr(args, "live", False))),
+        "maintenance-plan": lambda: eu_baremetal.build_maintenance_plan(
+            plane, target_os=getattr(args, "target_os", "ubuntu-24.04-lts"),
+            max_concurrent_workers=getattr(args, "max_concurrent", 1),
+        ),
         "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
             plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,
             min_ram_gib=args.min_ram_gib, provider=args.provider, require_ecc=args.ecc,
@@ -1902,6 +1910,7 @@ def _run_local_baremetal_read(plane, args):
             [s.strip() for s in str(getattr(args, "skus", "")).split(",") if s.strip()] or None,
             months=getattr(args, "months", 12),
         ),
+        **_local_baremetal_advisor_handlers(plane, args),
     }
     fn = handlers.get(args.action)
     return _print_json(fn()) if fn is not None else None

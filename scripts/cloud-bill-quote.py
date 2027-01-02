@@ -112,6 +112,36 @@ def _finite_non_neg(val, name):
     return num
 
 
+def _quote_single_bill_row(row, usd_to_eur, catalog):
+    raw_cost = _finite_non_neg(row.get("BilledCost") or row.get("monthlyCost") or 0.0, "BilledCost")
+    currency = str(row.get("BillingCurrency") or row.get("currency") or "EUR").upper()
+    cost_eur = round(raw_cost * (1.0, usd_to_eur)[currency == "USD"], 2)
+    kind = _classify_row(row)
+    if kind is None:
+        return cost_eur, None, {
+            "service": row.get("ServiceName") or row.get("service") or "unknown",
+            "resource": row.get("ResourceId") or row.get("name") or "",
+            "current_monthly_eur": cost_eur,
+            "reason": "No direct fixed-price equivalent in config/cloud-sizes.yaml",
+        }, None
+    ha = str(row.get("HA") or row.get("ha") or "").lower() in ("true", "1", "yes")
+    size = _match_size(
+        kind,
+        vcpu=_finite_non_neg(row.get("vCPU") or row.get("vcpu") or 0, "vCPU"),
+        mem_gib=_finite_non_neg(row.get("MemoryGiB") or row.get("memoryGiB") or 0, "MemoryGiB"),
+        storage_gib=_finite_non_neg(row.get("StorageGiB") or row.get("storageGiB") or 0, "StorageGiB"),
+        ha=ha, catalog=catalog,
+    )
+    fp = cloud_sizes.quota_footprint(kind, size)
+    price = float(size["monthlyEur"])
+    return cost_eur, {
+        "source_service": row.get("ServiceName") or row.get("service") or kind,
+        "source_resource": row.get("ResourceId") or row.get("name") or "",
+        "current_monthly_eur": cost_eur, "swirl_kind": kind, "swirl_size": size["name"],
+        "swirl_monthly_eur": price, "monthly_savings_eur": round(cost_eur - price, 2),
+    }, None, fp
+
+
 def quote_bill_rows(rows, *, usd_to_eur=0.90, catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH,
                     catalog=None, currency=None):
     """Map bill rows to Swirl Cloud fixed-price sizes and flag any unmapped proprietary services."""
@@ -120,68 +150,26 @@ def quote_bill_rows(rows, *, usd_to_eur=0.90, catalog_path=cloud_sizes.DEFAULT_C
     usd_to_eur = float(usd_to_eur)
     catalog = catalog if catalog is not None else cloud_sizes.load_catalogue(catalog_path)
     out_currency = str(currency or "EUR").upper()
-    mapped = []
-    unmapped = []
-    current_eur = 0.0
-    swirl_eur = 0.0
-    total_vcpu = 0
-    total_mem_mib = 0
-
+    mapped, unmapped = [], []
+    current_eur, swirl_eur, total_vcpu, total_mem_mib = 0.0, 0.0, 0, 0
     for row in rows:
-        raw_cost = _finite_non_neg(row.get("BilledCost") or row.get("monthlyCost") or 0.0, "BilledCost")
-        currency = str(row.get("BillingCurrency") or row.get("currency") or "EUR").upper()
-        cost_eur = round(raw_cost * (usd_to_eur if currency == "USD" else 1.0), 2)
+        cost_eur, m_entry, u_entry, fp = _quote_single_bill_row(row, usd_to_eur, catalog)
         current_eur += cost_eur
-
-        kind = _classify_row(row)
-        if kind is None:
-            unmapped.append({
-                "service": row.get("ServiceName") or row.get("service") or "unknown",
-                "resource": row.get("ResourceId") or row.get("name") or "",
-                "current_monthly_eur": cost_eur,
-                "reason": "No direct fixed-price equivalent in config/cloud-sizes.yaml",
-            })
-            continue
-
-        ha = str(row.get("HA") or row.get("ha") or "").lower() in ("true", "1", "yes")
-        size = _match_size(
-            kind,
-            vcpu=_finite_non_neg(row.get("vCPU") or row.get("vcpu") or 0, "vCPU"),
-            mem_gib=_finite_non_neg(row.get("MemoryGiB") or row.get("memoryGiB") or 0, "MemoryGiB"),
-            storage_gib=_finite_non_neg(row.get("StorageGiB") or row.get("storageGiB") or 0, "StorageGiB"),
-            ha=ha,
-            catalog=catalog,
-        )
-        fp = cloud_sizes.quota_footprint(kind, size)
-        total_vcpu += fp["vcpu"]
-        total_mem_mib += fp["memory_mib"]
-        price = float(size["monthlyEur"])
-        swirl_eur += price
-        mapped.append({
-            "source_service": row.get("ServiceName") or row.get("service") or kind,
-            "source_resource": row.get("ResourceId") or row.get("name") or "",
-            "current_monthly_eur": cost_eur,
-            "swirl_kind": kind,
-            "swirl_size": size["name"],
-            "swirl_monthly_eur": price,
-            "monthly_savings_eur": round(cost_eur - price, 2),
-        })
-
-    # Estimate dedicated 16-core / 128 GiB servers needed (with N+1 headroom when >1 server).
-    servers_for_cpu = max(1, -(-total_vcpu // 14))
-    servers_for_mem = max(1, -(-total_mem_mib // (96 * 1024)))
-    estimated_servers = max(servers_for_cpu, servers_for_mem)
-
+        if u_entry is not None:
+            unmapped.append(u_entry)
+        else:
+            mapped.append(m_entry)
+            swirl_eur += m_entry["swirl_monthly_eur"]
+            total_vcpu += fp["vcpu"]
+            total_mem_mib += fp["memory_mib"]
+    estimated_servers = max(max(1, -(-total_vcpu // 14)), max(1, -(-total_mem_mib // (96 * 1024))))
+    mapped_cur = current_eur - sum(u["current_monthly_eur"] for u in unmapped)
     return {
-        "price_date": catalog["priceDate"],
-        "currency": out_currency,
-        "current_mapped_monthly_eur": round(current_eur - sum(u["current_monthly_eur"] for u in unmapped), 2),
-        "current_total_monthly_eur": round(current_eur, 2),
+        "price_date": catalog["priceDate"], "currency": out_currency,
+        "current_mapped_monthly_eur": round(mapped_cur, 2), "current_total_monthly_eur": round(current_eur, 2),
         "swirl_fixed_monthly_eur": round(swirl_eur, 2),
-        "estimated_monthly_savings_eur": round((current_eur - sum(u["current_monthly_eur"] for u in unmapped)) - swirl_eur, 2),
-        "estimated_servers_16c_128g": estimated_servers,
-        "mapped": mapped,
-        "unmapped": unmapped,
+        "estimated_monthly_savings_eur": round(mapped_cur - swirl_eur, 2),
+        "estimated_servers_16c_128g": estimated_servers, "mapped": mapped, "unmapped": unmapped,
         "migration_order": ["network", "bucket", "volume", "postgres", "valkey", "clickhouse", "kubernetes", "vm", "loadbalancer"],
     }
 

@@ -95,72 +95,58 @@ def _escape_prom_label(value: object) -> str:
     return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "")
 
 
+def _evaluate_kafka_topic(topic: str, cfg: dict, limits: dict[str, dict], bootstrap_server: str) -> tuple[str, str, str, dict | None]:
+    parsed = parse_kafka_topic_prefix(topic)
+    if parsed is None:
+        return "", "", "", None
+    _validate_cli_arg(topic, "topic")
+    app, env, prefix = parsed
+    ceiling = limits.get(env, DEFAULT_KAFKA_RETENTION_CEILING)
+    cur_ms = _parse_int_or_none(cfg.get("retention.ms"))
+    cur_bytes = _parse_int_or_none(cfg.get("retention.bytes"))
+    updates, reasons = {}, []
+    if cur_ms is None or cur_ms < 0 or cur_ms > ceiling["retention_ms"]:
+        updates["retention.ms"] = str(ceiling["retention_ms"])
+        reasons.append(f"retention.ms={cur_ms} > ceiling {ceiling['retention_ms']}")
+    if cur_bytes is None or cur_bytes < 0 or cur_bytes > ceiling["retention_bytes"]:
+        updates["retention.bytes"] = str(ceiling["retention_bytes"])
+        reasons.append(f"retention.bytes={cur_bytes} > ceiling {ceiling['retention_bytes']}")
+    if not updates:
+        return app, env, prefix, None
+    config_arg = ",".join(f"{k}={v}" for k, v in sorted(updates.items()))
+    return app, env, prefix, {
+        "topic": topic, "application": app, "environment": env, "environment_prefix": prefix,
+        "updates": updates, "reasons": reasons,
+        "command": [
+            "/opt/kafka/bin/kafka-configs.sh", "--bootstrap-server", bootstrap_server,
+            "--alter", "--entity-type", "topics", "--entity-name", topic, "--add-config", config_arg,
+        ],
+    }
+
+
 def plan_kafka_retention_enforcement(
     topic_configs: dict[str, dict],
     *,
     ceilings: dict[str, dict] | None = None,
     bootstrap_server: str = "localhost:9092",
 ) -> dict:
-    """Inspect managed Kafka topics and plan retention clamps for any exceeding environment ceilings.
-
-    Topics whose existing retention.ms / retention.bytes are already stricter than
-    the environment ceiling are left untouched (never extended). Unbounded (-1)
-    or unset values are clamped to the environment ceiling.
-    """
+    """Inspect managed Kafka topics and plan retention clamps for any exceeding environment ceilings."""
     limits = ceilings or KAFKA_RETENTION_CEILINGS
     _validate_cli_arg(bootstrap_server, "bootstrap_server")
-    actions = []
+    actions: list[dict] = []
     violations_by_prefix: dict[str, dict] = {}
     checked = 0
-
     for topic in sorted(topic_configs.keys()):
-        parsed = parse_kafka_topic_prefix(topic)
-        if parsed is None:
+        app, env, prefix, action = _evaluate_kafka_topic(topic, topic_configs[topic] or {}, limits, bootstrap_server)
+        if not prefix:
             continue
-        _validate_cli_arg(topic, "topic")
         checked += 1
-        app, env, prefix = parsed
-        ceiling = limits.get(env, DEFAULT_KAFKA_RETENTION_CEILING)
-        cfg = topic_configs[topic] or {}
-        cur_ms = _parse_int_or_none(cfg.get("retention.ms"))
-        cur_bytes = _parse_int_or_none(cfg.get("retention.bytes"))
-
-        updates = {}
-        reasons = []
-        if cur_ms is None or cur_ms < 0 or cur_ms > ceiling["retention_ms"]:
-            updates["retention.ms"] = str(ceiling["retention_ms"])
-            reasons.append(f"retention.ms={cur_ms} > ceiling {ceiling['retention_ms']}")
-        if cur_bytes is None or cur_bytes < 0 or cur_bytes > ceiling["retention_bytes"]:
-            updates["retention.bytes"] = str(ceiling["retention_bytes"])
-            reasons.append(f"retention.bytes={cur_bytes} > ceiling {ceiling['retention_bytes']}")
-
         entry = violations_by_prefix.setdefault(
             prefix, {"environment_prefix": prefix, "application": app, "environment": env, "exceeded_topics": 0}
         )
-        if updates:
+        if action is not None:
             entry["exceeded_topics"] += 1
-            config_arg = ",".join(f"{k}={v}" for k, v in sorted(updates.items()))
-            actions.append({
-                "topic": topic,
-                "application": app,
-                "environment": env,
-                "environment_prefix": prefix,
-                "updates": updates,
-                "reasons": reasons,
-                "command": [
-                    "/opt/kafka/bin/kafka-configs.sh",
-                    "--bootstrap-server",
-                    bootstrap_server,
-                    "--alter",
-                    "--entity-type",
-                    "topics",
-                    "--entity-name",
-                    topic,
-                    "--add-config",
-                    config_arg,
-                ],
-            })
-
+            actions.append(action)
     return {
         "checked_topics": checked,
         "exceeded_topics": len(actions),

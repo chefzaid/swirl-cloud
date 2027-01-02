@@ -323,51 +323,22 @@ _OIDC_GROUP_ROLE_BINDINGS = (
 )
 
 
-def render_tenant_addons(resource: dict) -> dict:
-    """Render Cozystack/Ubicloud tenant cluster bootstrap add-ons (KubeVirt CSI StorageClass,
-    host-backed CCM config, Keycloak OIDC RBAC bindings, and default-deny NetworkPolicy)."""
-    org = str(resource["org_id"])
-    proj = str(resource["project_id"])
-    ns = cozystack_driver.tenant_namespace(org, proj)
-    kname = cozystack_driver._k8s_name(resource["id"])
-    infra_sc = str((resource.get("spec") or {}).get("storageClass") or "longhorn")
-    docs = [
+def _tenant_addon_docs(org: str, proj: str, ns: str, kname: str, infra_sc: str) -> list[dict]:
+    return [
         {
-            "apiVersion": "storage.k8s.io/v1",
-            "kind": "StorageClass",
-            "metadata": {
-                "name": "swirl-block",
-                "annotations": {"storageclass.kubernetes.io/is-default-class": "true"},
-                "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane"},
-            },
-            "provisioner": "csi.kubevirt.io",
-            "allowVolumeExpansion": True,
-            "volumeBindingMode": "WaitForFirstConsumer",
-            "parameters": {
-                "infraStorageClassName": infra_sc,
-                "bus": "scsi",
-            },
+            "apiVersion": "storage.k8s.io/v1", "kind": "StorageClass",
+            "metadata": {"name": "swirl-block", "annotations": {"storageclass.kubernetes.io/is-default-class": "true"}, "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane"}},
+            "provisioner": "csi.kubevirt.io", "allowVolumeExpansion": True, "volumeBindingMode": "WaitForFirstConsumer",
+            "parameters": {"infraStorageClassName": infra_sc, "bus": "scsi"},
         },
         {
-            "apiVersion": "v1",
-            "kind": "ConfigMap",
-            "metadata": {
-                "name": "swirl-cloud-ccm-config",
-                "namespace": "kube-system",
-                "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane"},
-            },
-            "data": {
-                "infraNamespace": ns,
-                "clusterName": kname,
-                "loadBalancerMode": "host-metallb-delegation",
-                "orgId": org,
-                "projectId": proj,
-            },
+            "apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": "swirl-cloud-ccm-config", "namespace": "kube-system", "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane"}},
+            "data": {"infraNamespace": ns, "clusterName": kname, "loadBalancerMode": "host-metallb-delegation", "orgId": org, "projectId": proj},
         },
         *(
             {
-                "apiVersion": "rbac.authorization.k8s.io/v1",
-                "kind": "ClusterRoleBinding",
+                "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding",
                 "metadata": {"name": f"swirl-oidc-{org}-{suffix}"},
                 "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": role_name},
                 "subjects": [{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": f"{org}-{suffix}"}],
@@ -375,16 +346,20 @@ def render_tenant_addons(resource: dict) -> dict:
             for suffix, role_name in _OIDC_GROUP_ROLE_BINDINGS
         ),
         {
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "NetworkPolicy",
-            "metadata": {
-                "name": "default-deny-ingress",
-                "namespace": "default",
-                "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane"},
-            },
+            "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+            "metadata": {"name": "default-deny-ingress", "namespace": "default", "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane"}},
             "spec": {"podSelector": {}, "policyTypes": ["Ingress"]},
         },
     ]
+
+
+def render_tenant_addons(resource: dict) -> dict:
+    """Render Cozystack/Ubicloud tenant cluster bootstrap add-ons."""
+    org, proj = str(resource["org_id"]), str(resource["project_id"])
+    ns = cozystack_driver.tenant_namespace(org, proj)
+    kname = cozystack_driver._k8s_name(resource["id"])
+    infra_sc = str((resource.get("spec") or {}).get("storageClass") or "longhorn")
+    docs = _tenant_addon_docs(org, proj, ns, kname, infra_sc)
     yaml_text = "\n---\n".join(cozystack_driver._dump_doc(d) for d in docs) + "\n"
     return {
         "cluster_id": resource["id"],

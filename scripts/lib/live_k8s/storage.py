@@ -429,16 +429,8 @@ class StorageMixin:
 
     @staticmethod
     def _build_db_restore_job_manifest(
-        *,
-        job_name: str,
-        eng: str,
-        db: str,
-        sandbox_db: str,
-        mode: str,
-        actor: str,
-        image: str,
-        script: str,
-        env_vars: list[dict[str, Any]],
+        *, job_name: str, eng: str, db: str, sandbox_db: str, mode: str,
+        actor: str, image: str, script: str, env_vars: list[dict[str, Any]],
     ) -> dict[str, Any]:
         return {
             "apiVersion": "batch/v1",
@@ -454,31 +446,19 @@ class StorageMixin:
                     "swirl-cloud.io/db-sandbox": sandbox_db,
                     "swirl-cloud.io/db-restore-mode": mode,
                 },
-                "annotations": {
-                    "swirl-cloud.io/requested-by": actor[:120],
-                },
+                "annotations": {"swirl-cloud.io/requested-by": actor[:120]},
             },
             "spec": {
                 "backoffLimit": 0,
                 "activeDeadlineSeconds": 300,
                 "ttlSecondsAfterFinished": 3600,
                 "template": {
-                    "metadata": {
-                        "labels": {
-                            "swirl-cloud.io/managed-by": "cloud-control-plane",
-                            "swirl-cloud.io/db-restore-job": "true",
-                        },
-                    },
+                    "metadata": {"labels": {"swirl-cloud.io/managed-by": "cloud-control-plane", "swirl-cloud.io/db-restore-job": "true"}},
                     "spec": {
                         "restartPolicy": "Never",
                         "hostUsers": False,
                         "automountServiceAccountToken": False,
-                        "securityContext": {
-                            "runAsNonRoot": True,
-                            "runAsUser": 999,
-                            "runAsGroup": 999,
-                            "seccompProfile": {"type": "RuntimeDefault"},
-                        },
+                        "securityContext": {"runAsNonRoot": True, "runAsUser": 999, "runAsGroup": 999, "seccompProfile": {"type": "RuntimeDefault"}},
                         "containers": [{
                             "name": "db-restore",
                             "image": image,
@@ -488,11 +468,7 @@ class StorageMixin:
                                 "requests": {"cpu": "50m", "memory": "128Mi", "ephemeral-storage": "128Mi"},
                                 "limits": {"cpu": "500m", "memory": "512Mi", "ephemeral-storage": "1Gi"},
                             },
-                            "securityContext": {
-                                "allowPrivilegeEscalation": False,
-                                "readOnlyRootFilesystem": True,
-                                "capabilities": {"drop": ["ALL"]},
-                            },
+                            "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
                             "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
                         }],
                         "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "512Mi"}}],
