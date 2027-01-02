@@ -289,6 +289,9 @@ def _fleet_planning_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -
             voltage_v=_qs_int(qs, "voltage_v") or 230,
             pdu_breaker_amps=_qs_opt_float(qs, "pdu_amps") or 16.0,
         ),
+        "jurisdiction-audit": lambda: eu_baremetal.build_jurisdiction_audit(
+            ctx.plane, require_eu_owned=not _qs_bool(qs, "allow_non_eu_parent"),
+        ),
     }
 
 

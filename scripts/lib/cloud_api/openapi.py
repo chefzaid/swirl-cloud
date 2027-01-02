@@ -1011,6 +1011,7 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/baremetal/firmware-audit": {"get": {"summary": "Audit DMTF Redfish, IPMI, UEFI Secure Boot, TPM 2.0 & microcode hygiene across EU dedicated & BYO servers"}},
     "/v1/baremetal/rfp-pack": {"get": {"summary": "Generate a SHA-256 sealed sovereign EU dedicated-server procurement RFP & multi-hoster quote pack"}},
     "/v1/baremetal/rack-plan": {"get": {"summary": "Plan EU dedicated-server rack elevation (U-height), dual-PSU A+B amps/kW, ToR ports & cooling BTU/h"}},
+    "/v1/baremetal/jurisdiction-audit": {"get": {"summary": "Audit EU dedicated hosters & fleet for Schrems II, CLOUD Act exposure, GDPR Art. 28 DPA & DORA exit readiness"}},
     "/v1/projects/{org}/{project}/keys": {"get": {"summary": "List project API key metadata (never hashes or secrets)"}, "post": {"summary": "Create a hashed project API key (token returned once)"}},
     "/v1/projects/{org}/{project}/keys/{id}": {"delete": {"summary": "Revoke a project API key"}},
     "/v1/projects/{org}/{project}/quotas": {"get": {"summary": "Read project quotas and current usage"}, "put": {"summary": "Update project quotas and monthly EUR ceiling"}},
