@@ -148,6 +148,15 @@ def _validate_config_entry_inputs(
 
 
 # ---------- 1. Hierarchical Config & Write-Only Secrets ----------
+def _format_config_row(row) -> dict:
+    return {
+        "id": row["id"], "scope": row["scope"], "env": row["env"], "app": row["app"],
+        "key": row["cfg_key"], "is_secret": bool(row["is_secret"]),
+        "value": tcs.MASKED_VALUE if row["is_secret"] else row["value_plain"],
+        "secret_sha256": row["secret_sha256"], "updated_by": row["updated_by"], "updated_at": row["updated_at"],
+    }
+
+
 def set_config_entry(
     plane: cp.CloudControlPlane,
     *,
@@ -166,46 +175,24 @@ def set_config_entry(
     plane._enforce(actor, role, "resource.create", org_id, project_id)
     norm_env, norm_app, auto_secret = _validate_config_entry_inputs(scope, key, env, app, role, is_secret)
     sec_hash = hashlib.sha256(str(value).encode("utf-8")).hexdigest() if auto_secret else None
-    plain = None if auto_secret else str(value)
-    ts = cp.iso(None)
-    cid = cp.new_id("cfg")
-
+    plain, ts, cid = (None if auto_secret else str(value)), cp.iso(None), cp.new_id("cfg")
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
         plane.conn.execute(
-            """INSERT INTO project_config_entries
-               (id, org_id, project_id, scope, env, app, cfg_key, is_secret, value_plain, secret_sha256, updated_by, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(org_id, project_id, scope, env, app, cfg_key) DO UPDATE SET
-                 is_secret=excluded.is_secret,
-                 value_plain=excluded.value_plain,
-                 secret_sha256=excluded.secret_sha256,
-                 updated_by=excluded.updated_by,
-                 updated_at=excluded.updated_at""",
+            "INSERT INTO project_config_entries (id, org_id, project_id, scope, env, app, cfg_key, is_secret, value_plain, secret_sha256, updated_by, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(org_id, project_id, scope, env, app, cfg_key) DO UPDATE SET "
+            "is_secret=excluded.is_secret, value_plain=excluded.value_plain, secret_sha256=excluded.secret_sha256, updated_by=excluded.updated_by, updated_at=excluded.updated_at",
             (cid, org_id, project_id, scope, norm_env, norm_app, key, 1 if auto_secret else 0, plain, sec_hash, actor, ts),
         )
         row = dict(plane.conn.execute(
-            """SELECT id, org_id, project_id, scope, env, app, cfg_key, is_secret, value_plain, secret_sha256, updated_by, updated_at
-               FROM project_config_entries
-               WHERE org_id=? AND project_id=? AND scope=? AND env=? AND app=? AND cfg_key=?""",
+            "SELECT id, org_id, project_id, scope, env, app, cfg_key, is_secret, value_plain, secret_sha256, updated_by, updated_at "
+            "FROM project_config_entries WHERE org_id=? AND project_id=? AND scope=? AND env=? AND app=? AND cfg_key=?",
             (org_id, project_id, scope, norm_env, norm_app, key),
         ).fetchone())
-        out = {
-            "id": row["id"],
-            "scope": row["scope"],
-            "env": row["env"],
-            "app": row["app"],
-            "key": row["cfg_key"],
-            "is_secret": bool(row["is_secret"]),
-            "value": tcs.MASKED_VALUE if row["is_secret"] else row["value_plain"],
-            "secret_sha256": row["secret_sha256"],
-            "updated_by": row["updated_by"],
-            "updated_at": row["updated_at"],
-        }
+        out = _format_config_row(row)
         plane._record_audit(
-            actor, role, "config.set", org_id, project_id, row["id"],
-            None, {k: v for k, v in out.items() if k != "value" or not out["is_secret"]},
-            "allowed", f"Set {scope} key {key}", None,
+            actor, role, "config.set", org_id, project_id, row["id"], None,
+            {k: v for k, v in out.items() if k != "value" or not out["is_secret"]}, "allowed", f"Set {scope} key {key}", None,
         )
         plane.conn.execute("COMMIT")
         return out
@@ -256,56 +243,26 @@ def list_and_resolve_config(
     ensure_governance_schema(plane)
     plane._enforce(actor, role, "resource.list", org_id, project_id)
     rows = plane.conn.execute(
-        """SELECT id, scope, env, app, cfg_key, is_secret, value_plain, secret_sha256, updated_by, updated_at
-           FROM project_config_entries
-           WHERE org_id=? AND project_id=?
-           ORDER BY cfg_key ASC, scope ASC""",
+        "SELECT id, scope, env, app, cfg_key, is_secret, value_plain, secret_sha256, updated_by, updated_at "
+        "FROM project_config_entries WHERE org_id=? AND project_id=? ORDER BY cfg_key ASC, scope ASC",
         (org_id, project_id),
     ).fetchall()
-    entries = []
-    resolved: dict[str, dict] = {}
+    entries, resolved = [], {}
     precedence = {"project": 1, "environment": 2, "application": 3}
-    norm_env = (env or "").strip().lower()
-    norm_app = (app or "").strip().lower()
-
+    norm_env, norm_app = (env or "").strip().lower(), (app or "").strip().lower()
     for r in rows:
-        item = {
-            "id": r["id"],
-            "scope": r["scope"],
-            "env": r["env"],
-            "app": r["app"],
-            "key": r["cfg_key"],
-            "is_secret": bool(r["is_secret"]),
-            "value": tcs.MASKED_VALUE if r["is_secret"] else r["value_plain"],
-            "secret_sha256": r["secret_sha256"],
-            "updated_by": r["updated_by"],
-            "updated_at": r["updated_at"],
-        }
+        item = _format_config_row(r)
         entries.append(item)
-        applies = (
-            r["scope"] == "project"
-            or (r["scope"] == "environment" and r["env"] == norm_env)
-            or (r["scope"] == "application" and r["env"] == norm_env and r["app"] == norm_app)
-        )
-        if applies:
-            cur = resolved.get(r["cfg_key"])
-            if cur is None or precedence[r["scope"]] >= precedence[cur["scope"]]:
-                resolved[r["cfg_key"]] = item
-
+        applies = r["scope"] == "project" or (r["scope"] == "environment" and r["env"] == norm_env) or (r["scope"] == "application" and r["env"] == norm_env and r["app"] == norm_app)
+        if applies and (r["cfg_key"] not in resolved or precedence[r["scope"]] >= precedence[resolved[r["cfg_key"]]["scope"]]):
+            resolved[r["cfg_key"]] = item
     checksum = hashlib.sha256(
         json.dumps(
             {k: (v["secret_sha256"] if v["is_secret"] else v["value"]) for k, v in sorted(resolved.items())},
             sort_keys=True, separators=(",", ":"),
         ).encode("utf-8")
     ).hexdigest()[:16]
-
-    return {
-        "env": norm_env,
-        "app": norm_app,
-        "checksum": checksum,
-        "entries": entries,
-        "resolved": [resolved[k] for k in sorted(resolved)],
-    }
+    return {"env": norm_env, "app": norm_app, "checksum": checksum, "entries": entries, "resolved": [resolved[k] for k in sorted(resolved)]}
 
 
 def delete_config_entry(

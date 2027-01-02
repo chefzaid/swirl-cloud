@@ -48,69 +48,17 @@ def _alert_rule(alert: str, expr: str, for_dur: str, severity: str, runbook: str
 
 
 def _build_default_alert_rules(app_name: str, prefix: str, ns_matcher: str, base: str, cfg: dict[str, Any]) -> list[dict]:
-    return [
-        _alert_rule(
-            f"{prefix}IngressErrorRateHigh",
-            f'sum by (namespace, service) (rate(traefik_service_requests_total{{{ns_matcher},code=~"5.."}}[10m])) '
-            f'/ sum by (namespace, service) (rate(traefik_service_requests_total{{{ns_matcher}}}[10m])) > {cfg["error_rate_ratio"]}',
-            "10m", "warning", f"{base}#ingress-errors",
-            f"{app_name} ingress 5xx error rate is high",
-            "More than 5% of HTTP requests returned 5xx in {{ $labels.namespace }}.",
-        ),
-        _alert_rule(
-            f"{prefix}IngressLatencyHigh",
-            f'histogram_quantile(0.95, sum by (le, namespace, service) '
-            f'(rate(traefik_service_request_duration_seconds_bucket{{{ns_matcher}}}[10m]))) > {cfg["latency_p95_seconds"]}',
-            "15m", "warning", f"{base}#ingress-latency",
-            f"{app_name} p95 ingress latency is elevated",
-            "p95 latency exceeded threshold in {{ $labels.namespace }}.",
-        ),
-        _alert_rule(
-            f"{prefix}PodCrashLooping",
-            f'increase(kube_pod_container_status_restarts_total{{{ns_matcher}}}[15m]) >= {cfg["restarts_15m"]}',
-            "5m", "warning", f"{base}#crash-loop",
-            f"{app_name} container is restarting repeatedly",
-            "Pod {{ $labels.pod }} in {{ $labels.namespace }} restarted repeatedly in 15m.",
-        ),
-        _alert_rule(
-            f"{prefix}ReplicasUnavailable",
-            f'kube_deployment_status_replicas_unavailable{{{ns_matcher}}} > 0',
-            "10m", "critical", f"{base}#replicas-unavailable",
-            f"{app_name} has unavailable replicas",
-            "Deployment {{ $labels.deployment }} in {{ $labels.namespace }} is missing healthy replicas.",
-        ),
-        _alert_rule(
-            f"{prefix}MemoryNearLimit",
-            f'container_memory_working_set_bytes{{{ns_matcher},container!=""}} '
-            f'/ kube_pod_container_resource_limits{{{ns_matcher},resource="memory"}} > {cfg["memory_ratio"]}',
-            "15m", "warning", f"{base}#memory-limit",
-            f"{app_name} container memory is near its limit",
-            "Container {{ $labels.container }} in {{ $labels.namespace }} exceeded 90% of its memory limit.",
-        ),
-        _alert_rule(
-            f"{prefix}AutoscalerAtCeiling",
-            f'kube_horizontalpodautoscaler_status_current_replicas{{{ns_matcher}}} '
-            f'>= kube_horizontalpodautoscaler_spec_max_replicas{{{ns_matcher}}}',
-            "30m", "warning", f"{base}#hpa-ceiling",
-            f"{app_name} HPA has been at maxReplicas for 30m",
-            "HPA {{ $labels.horizontalpodautoscaler }} in {{ $labels.namespace }} is pinned at maxReplicas.",
-        ),
-        _alert_rule(
-            f"{prefix}CertificateExpiringSoon",
-            f'(certmanager_certificate_expiration_timestamp_seconds{{{ns_matcher}}} - time()) '
-            f'< {int(cfg["cert_expiry_days"]) * 86400}',
-            "1h", "warning", f"{base}#tls-expiry",
-            f"{app_name} TLS certificate expires within {cfg['cert_expiry_days']} days",
-            "Certificate {{ $labels.name }} in {{ $labels.namespace }} has not renewed.",
-        ),
-        _alert_rule(
-            f"{prefix}JobFailed",
-            f'kube_job_status_failed{{{ns_matcher}}} > 0',
-            "5m", "warning", f"{base}#job-failed",
-            f"{app_name} scheduled or migration Job failed",
-            "Job {{ $labels.job_name }} failed in {{ $labels.namespace }}.",
-        ),
-    ]
+    specs = (
+        ("IngressErrorRateHigh", f'sum by (namespace, service) (rate(traefik_service_requests_total{{{ns_matcher},code=~"5.."}}[10m])) / sum by (namespace, service) (rate(traefik_service_requests_total{{{ns_matcher}}}[10m])) > {cfg["error_rate_ratio"]}', "10m", "warning", "ingress-errors", f"{app_name} ingress 5xx error rate is high", "More than 5% of HTTP requests returned 5xx in {{ $labels.namespace }}."),
+        ("IngressLatencyHigh", f'histogram_quantile(0.95, sum by (le, namespace, service) (rate(traefik_service_request_duration_seconds_bucket{{{ns_matcher}}}[10m]))) > {cfg["latency_p95_seconds"]}', "15m", "warning", "ingress-latency", f"{app_name} p95 ingress latency is elevated", "p95 latency exceeded threshold in {{ $labels.namespace }}."),
+        ("PodCrashLooping", f'increase(kube_pod_container_status_restarts_total{{{ns_matcher}}}[15m]) >= {cfg["restarts_15m"]}', "5m", "warning", "crash-loop", f"{app_name} container is restarting repeatedly", "Pod {{ $labels.pod }} in {{ $labels.namespace }} restarted repeatedly in 15m."),
+        ("ReplicasUnavailable", f'kube_deployment_status_replicas_unavailable{{{ns_matcher}}} > 0', "10m", "critical", "replicas-unavailable", f"{app_name} has unavailable replicas", "Deployment {{ $labels.deployment }} in {{ $labels.namespace }} is missing healthy replicas."),
+        ("MemoryNearLimit", f'container_memory_working_set_bytes{{{ns_matcher},container!=""}} / kube_pod_container_resource_limits{{{ns_matcher},resource="memory"}} > {cfg["memory_ratio"]}', "15m", "warning", "memory-limit", f"{app_name} container memory is near its limit", "Container {{ $labels.container }} in {{ $labels.namespace }} exceeded 90% of its memory limit."),
+        ("AutoscalerAtCeiling", f'kube_horizontalpodautoscaler_status_current_replicas{{{ns_matcher}}} >= kube_horizontalpodautoscaler_spec_max_replicas{{{ns_matcher}}}', "30m", "warning", "hpa-ceiling", f"{app_name} HPA has been at maxReplicas for 30m", "HPA {{ $labels.horizontalpodautoscaler }} in {{ $labels.namespace }} is pinned at maxReplicas."),
+        ("CertificateExpiringSoon", f'(certmanager_certificate_expiration_timestamp_seconds{{{ns_matcher}}} - time()) < {int(cfg["cert_expiry_days"]) * 86400}', "1h", "warning", "tls-expiry", f"{app_name} TLS certificate expires within {cfg['cert_expiry_days']} days", "Certificate {{ $labels.name }} in {{ $labels.namespace }} has not renewed."),
+        ("JobFailed", f'kube_job_status_failed{{{ns_matcher}}} > 0', "5m", "warning", "job-failed", f"{app_name} scheduled or migration Job failed", "Job {{ $labels.job_name }} failed in {{ $labels.namespace }}."),
+    )
+    return [_alert_rule(f"{prefix}{name}", expr, dur, sev, f"{base}#{anchor}", summary, desc) for name, expr, dur, sev, anchor, summary, desc in specs]
 
 
 def render_default_application_alerts(

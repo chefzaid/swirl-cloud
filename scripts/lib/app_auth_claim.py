@@ -233,56 +233,27 @@ def compile_auth_claim(
 ) -> dict:
     """Validate an application sign-in claim and emit Keycloak + Vault/K8s manifests."""
     (
-        ns_clean, kc_base, mode, redirects, web_origins,
-        self_reg, verify_email, public_client, providers,
+        ns_clean, kc_base, mode, redirects, web_origins, self_reg, verify_email, public_client, providers,
     ) = _validate_auth_claim_inputs(
-        org_id=org_id,
-        app_name=app_name,
-        namespace=namespace,
-        keycloak_base_url=keycloak_base_url,
-        claim=claim,
-        customer_realm_name=customer_realm_name,
+        org_id=org_id, app_name=app_name, namespace=namespace,
+        keycloak_base_url=keycloak_base_url, claim=claim, customer_realm_name=customer_realm_name,
     )
     primary_color, logo_url, display_name = _validate_auth_branding(claim.get("branding") or {}, app_name)
-
     realm_name = customer_realm_name if mode == "customer-realm" else f"app-{org_id}-{app_name}"
     client_id = f"{org_id}-{app_name}"
     issuer_url = f"{kc_base.rstrip('/')}/realms/{realm_name}"
     vault_path = f"apps/{org_id}/{app_name}/auth"
-
     keycloak_client, keycloak_realm = _build_keycloak_client_and_realm(
-        mode=mode,
-        realm_name=realm_name,
-        client_id=client_id,
-        display_name=display_name,
-        public_client=public_client,
-        redirects=redirects,
-        web_origins=web_origins,
-        primary_color=primary_color,
-        logo_url=logo_url,
-        self_reg=self_reg,
-        verify_email=verify_email,
-        providers=providers,
+        mode=mode, realm_name=realm_name, client_id=client_id, display_name=display_name,
+        public_client=public_client, redirects=redirects, web_origins=web_origins,
+        primary_color=primary_color, logo_url=logo_url, self_reg=self_reg, verify_email=verify_email, providers=providers,
     )
     configmap, external_secret = _build_auth_k8s_manifests(
-        app_name=app_name,
-        ns_clean=ns_clean,
-        mode=mode,
-        issuer_url=issuer_url,
-        client_id=client_id,
-        realm_name=realm_name,
-        vault_path=vault_path,
-        public_client=public_client,
+        app_name=app_name, ns_clean=ns_clean, mode=mode, issuer_url=issuer_url,
+        client_id=client_id, realm_name=realm_name, vault_path=vault_path, public_client=public_client,
     )
-
     return {
-        "mode": mode,
-        "realm": realm_name,
-        "clientId": client_id,
-        "issuerUrl": issuer_url,
-        "vaultPath": vault_path,
-        "keycloakClient": keycloak_client,
-        "keycloakRealm": keycloak_realm,
-        "configMap": configmap,
-        "externalSecret": external_secret,
+        "mode": mode, "realm": realm_name, "clientId": client_id, "issuerUrl": issuer_url,
+        "vaultPath": vault_path, "keycloakClient": keycloak_client, "keycloakRealm": keycloak_realm,
+        "configMap": configmap, "externalSecret": external_secret,
     }

@@ -28,40 +28,18 @@ def parse_k8s_version(version: str) -> tuple[int, int, int]:
 
 
 def render_oidc_kubeconfig(
-    resource: dict,
-    *,
-    issuer_url: str,
-    client_id: str = "swirl-k8s-oidc",
-    endpoint: str | None = None,
+    resource: dict, *, issuer_url: str, client_id: str = "swirl-k8s-oidc", endpoint: str | None = None,
 ) -> dict:
     """Render a zero-secret Keycloak OIDC kubeconfig for a Kamaji TenantControlPlane."""
     ns = cozystack_driver.tenant_namespace(resource["org_id"], resource["project_id"])
     kname = cozystack_driver._k8s_name(resource["id"])
-    ep = (
-        endpoint
-        or (resource.get("endpoints") or {}).get("controlPlaneEndpoint")
-        or f"{kname}.{ns}.svc.cluster.local:6443"
-    )
+    ep = endpoint or (resource.get("endpoints") or {}).get("controlPlaneEndpoint") or f"{kname}.{ns}.svc.cluster.local:6443"
     server_url = ep if ep.startswith("https://") else f"https://{ep}"
     ctx_name = f"swirl-{resource['org_id']}-{resource['project_id']}-{resource['name']}"
     doc = {
-        "apiVersion": "v1",
-        "kind": "Config",
-        "current-context": ctx_name,
-        "clusters": [{
-            "name": ctx_name,
-            "cluster": {
-                "server": server_url,
-            },
-        }],
-        "contexts": [{
-            "name": ctx_name,
-            "context": {
-                "cluster": ctx_name,
-                "user": f"{ctx_name}-oidc",
-                "namespace": "default",
-            },
-        }],
+        "apiVersion": "v1", "kind": "Config", "current-context": ctx_name,
+        "clusters": [{"name": ctx_name, "cluster": {"server": server_url}}],
+        "contexts": [{"name": ctx_name, "context": {"cluster": ctx_name, "user": f"{ctx_name}-oidc", "namespace": "default"}}],
         "users": [{
             "name": f"{ctx_name}-oidc",
             "user": {
@@ -69,23 +47,16 @@ def render_oidc_kubeconfig(
                     "apiVersion": "client.authentication.k8s.io/v1beta1",
                     "command": "kubectl",
                     "args": [
-                        "oidc-login", "get-token",
-                        f"--oidc-issuer-url={issuer_url}",
-                        f"--oidc-client-id={client_id}",
-                        "--oidc-extra-scope=email",
-                        "--oidc-extra-scope=groups",
+                        "oidc-login", "get-token", f"--oidc-issuer-url={issuer_url}",
+                        f"--oidc-client-id={client_id}", "--oidc-extra-scope=email", "--oidc-extra-scope=groups",
                     ],
                 }
             },
         }],
     }
     return {
-        "cluster_id": resource["id"],
-        "context": ctx_name,
-        "server": server_url,
-        "oidc_issuer": issuer_url,
-        "kubeconfig": doc,
-        "yaml": cozystack_driver._dump_doc(doc),
+        "cluster_id": resource["id"], "context": ctx_name, "server": server_url,
+        "oidc_issuer": issuer_url, "kubeconfig": doc, "yaml": cozystack_driver._dump_doc(doc),
     }
 
 
@@ -130,190 +101,89 @@ def _build_validated_node_pool_spec(
     }
 
 
-def upsert_node_pool(
-    plane: cp.CloudControlPlane,
-    cluster_id: str,
-    *,
-    name: str,
-    vm_size: str = "vm-standard-2",
-    replicas: int = 2,
-    gpus: int = 0,
-    labels: dict | None = None,
-    taints: list[dict] | None = None,
-    actor: str = "system",
-    role: str = "developer",
-    tag_scope=None,
-    allowed_actions=None,
-    now=None,
-) -> tuple[dict, dict]:
-    """Add or update a worker MachineDeployment node pool on a managed Kubernetes cluster."""
-    row = plane.conn.execute(
-        "SELECT * FROM resources WHERE id=? AND kind='kubernetes' AND deleted_at IS NULL",
-        (cluster_id,),
-    ).fetchone()
+def _load_authorized_k8s_cluster(plane: cp.CloudControlPlane, cluster_id: str, actor: str, role: str, tag_scope, allowed_actions, now) -> dict:
+    row = plane.conn.execute("SELECT * FROM resources WHERE id=? AND kind='kubernetes' AND deleted_at IS NULL", (cluster_id,)).fetchone()
     if row is None:
         raise cp.NotFoundError(f"Kubernetes cluster {cluster_id!r} not found")
     before = plane._row_to_resource(row)
     plane._enforce(
         actor, role, "resource.update", before["org_id"], before["project_id"],
-        resource_id=cluster_id, tags=before["tags"], tag_scope=tag_scope,
-        allowed_actions=allowed_actions, now=now,
+        resource_id=cluster_id, tags=before["tags"], tag_scope=tag_scope, allowed_actions=allowed_actions, now=now,
     )
-    pool_spec = _build_validated_node_pool_spec(
-        plane, name=name, vm_size=vm_size, replicas=replicas, gpus=gpus, labels=labels, taints=taints,
-    )
-    pname = pool_spec["name"]
-    new_spec = dict(before["spec"])
-    pools = [p for p in (new_spec.get("nodePools") or []) if p.get("name") != pname]
-    pools.append(pool_spec)
-    new_spec["nodePools"] = pools
+    return before
 
-    ts = cp.iso(now)
-    job_id = cp.new_id("job")
+
+def _commit_k8s_spec_job(plane: cp.CloudControlPlane, cluster_id: str, before: dict, new_spec: dict, operation: str, audit_msg: str, actor: str, role: str, now) -> tuple[dict, str]:
+    ts, job_id = cp.iso(now), cp.new_id("job")
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
+        plane.conn.execute("UPDATE resources SET spec_json=?, updated_at=? WHERE id=? AND deleted_at IS NULL", (json.dumps(new_spec, sort_keys=True), ts, cluster_id))
         plane.conn.execute(
-            "UPDATE resources SET spec_json=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
-            (json.dumps(new_spec, sort_keys=True), ts, cluster_id),
-        )
-        plane.conn.execute(
-            """INSERT INTO durable_jobs
-               (id, resource_id, operation, step_index, steps_json, status,
-                lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                last_error, created_at, updated_at)
-               VALUES (?, ?, 'node_pool_upsert', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-            (job_id, cluster_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
+            "INSERT INTO durable_jobs (id, resource_id, operation, step_index, steps_json, status, lease_owner, lease_expires_at, attempts, max_attempts, next_run_at, last_error, created_at, updated_at) "
+            "VALUES (?, ?, ?, 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)",
+            (job_id, cluster_id, operation, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
         )
         after = plane._row_to_resource(plane.conn.execute("SELECT * FROM resources WHERE id=?", (cluster_id,)).fetchone())
-        plane._record_audit(
-            actor, role, "resource.update", before["org_id"], before["project_id"],
-            cluster_id, before, after, "allowed", f"upsert node pool {pname} (replicas={replicas})", now,
-        )
+        plane._record_audit(actor, role, "resource.update", before["org_id"], before["project_id"], cluster_id, before, after, "allowed", audit_msg, now)
         plane.conn.execute("COMMIT")
-        return after, {"id": job_id, "status": "queued", "pool": pool_spec}
+        return after, job_id
     except Exception:
         plane.conn.execute("ROLLBACK")
         raise
 
 
-def delete_node_pool(
-    plane: cp.CloudControlPlane,
-    cluster_id: str,
-    pool_name: str,
-    *,
-    actor: str = "system",
-    role: str = "developer",
-    tag_scope=None,
-    allowed_actions=None,
-    now=None,
+def upsert_node_pool(
+    plane: cp.CloudControlPlane, cluster_id: str, *, name: str, vm_size: str = "vm-standard-2",
+    replicas: int = 2, gpus: int = 0, labels: dict | None = None, taints: list[dict] | None = None,
+    actor: str = "system", role: str = "developer", tag_scope=None, allowed_actions=None, now=None,
 ) -> tuple[dict, dict]:
-    row = plane.conn.execute(
-        "SELECT * FROM resources WHERE id=? AND kind='kubernetes' AND deleted_at IS NULL",
-        (cluster_id,),
-    ).fetchone()
-    if row is None:
-        raise cp.NotFoundError(f"Kubernetes cluster {cluster_id!r} not found")
-    before = plane._row_to_resource(row)
-    plane._enforce(
-        actor, role, "resource.update", before["org_id"], before["project_id"],
-        resource_id=cluster_id, tags=before["tags"], tag_scope=tag_scope,
-        allowed_actions=allowed_actions, now=now,
+    """Add or update a worker MachineDeployment node pool on a managed Kubernetes cluster."""
+    before = _load_authorized_k8s_cluster(plane, cluster_id, actor, role, tag_scope, allowed_actions, now)
+    pool_spec = _build_validated_node_pool_spec(plane, name=name, vm_size=vm_size, replicas=replicas, gpus=gpus, labels=labels, taints=taints)
+    pname = pool_spec["name"]
+    pools = [p for p in (before["spec"].get("nodePools") or []) if p.get("name") != pname]
+    pools.append(pool_spec)
+    after, job_id = _commit_k8s_spec_job(
+        plane, cluster_id, before, {**before["spec"], "nodePools": pools},
+        "node_pool_upsert", f"upsert node pool {pname} (replicas={replicas})", actor, role, now,
     )
+    return after, {"id": job_id, "status": "queued", "pool": pool_spec}
+
+
+def delete_node_pool(
+    plane: cp.CloudControlPlane, cluster_id: str, pool_name: str, *,
+    actor: str = "system", role: str = "developer", tag_scope=None, allowed_actions=None, now=None,
+) -> tuple[dict, dict]:
+    before = _load_authorized_k8s_cluster(plane, cluster_id, actor, role, tag_scope, allowed_actions, now)
     pools = list(before["spec"].get("nodePools") or [])
     remaining = [p for p in pools if p.get("name") != pool_name]
     if len(remaining) == len(pools):
         raise cp.NotFoundError(f"Node pool {pool_name!r} not found on cluster {cluster_id!r}")
-    new_spec = dict(before["spec"])
-    new_spec["nodePools"] = remaining
-    ts = cp.iso(now)
-    job_id = cp.new_id("job")
-    plane.conn.execute("BEGIN IMMEDIATE")
-    try:
-        plane.conn.execute(
-            "UPDATE resources SET spec_json=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
-            (json.dumps(new_spec, sort_keys=True), ts, cluster_id),
-        )
-        plane.conn.execute(
-            """INSERT INTO durable_jobs
-               (id, resource_id, operation, step_index, steps_json, status,
-                lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                last_error, created_at, updated_at)
-               VALUES (?, ?, 'node_pool_delete', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-            (job_id, cluster_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
-        )
-        after = plane._row_to_resource(plane.conn.execute("SELECT * FROM resources WHERE id=?", (cluster_id,)).fetchone())
-        plane._record_audit(
-            actor, role, "resource.update", before["org_id"], before["project_id"],
-            cluster_id, before, after, "allowed", f"deleted node pool {pool_name}", now,
-        )
-        plane.conn.execute("COMMIT")
-        return after, {"id": job_id, "status": "queued", "deleted_pool": pool_name}
-    except Exception:
-        plane.conn.execute("ROLLBACK")
-        raise
+    after, job_id = _commit_k8s_spec_job(
+        plane, cluster_id, before, {**before["spec"], "nodePools": remaining},
+        "node_pool_delete", f"deleted node pool {pool_name}", actor, role, now,
+    )
+    return after, {"id": job_id, "status": "queued", "deleted_pool": pool_name}
 
 
 def upgrade_k8s_cluster(
-    plane: cp.CloudControlPlane,
-    cluster_id: str,
-    target_version: str,
-    *,
-    actor: str = "system",
-    role: str = "developer",
-    tag_scope=None,
-    allowed_actions=None,
-    now=None,
+    plane: cp.CloudControlPlane, cluster_id: str, target_version: str, *,
+    actor: str = "system", role: str = "developer", tag_scope=None, allowed_actions=None, now=None,
 ) -> tuple[dict, dict]:
     """Validate Kubernetes minor-version skew (+1 minor max, no downgrade) and queue rolling upgrade."""
-    row = plane.conn.execute(
-        "SELECT * FROM resources WHERE id=? AND kind='kubernetes' AND deleted_at IS NULL",
-        (cluster_id,),
-    ).fetchone()
-    if row is None:
-        raise cp.NotFoundError(f"Kubernetes cluster {cluster_id!r} not found")
-    before = plane._row_to_resource(row)
-    plane._enforce(
-        actor, role, "resource.update", before["org_id"], before["project_id"],
-        resource_id=cluster_id, tags=before["tags"], tag_scope=tag_scope,
-        allowed_actions=allowed_actions, now=now,
-    )
+    before = _load_authorized_k8s_cluster(plane, cluster_id, actor, role, tag_scope, allowed_actions, now)
     cur_ver = str(before["spec"].get("version") or "v1.36.4")
     c_maj, c_min, c_pat = parse_k8s_version(cur_ver)
     t_maj, t_min, t_pat = parse_k8s_version(target_version)
     if (t_maj, t_min, t_pat) <= (c_maj, c_min, c_pat):
         raise cp.ControlPlaneError(f"Cannot downgrade or re-apply same Kubernetes version ({cur_ver} -> {target_version})")
     if t_min - c_min > 1:
-        raise cp.ControlPlaneError(
-            f"Kubernetes version skew violation: cannot skip minor versions ({cur_ver} -> {target_version}; upgrade one minor at a time)"
-        )
-    new_spec = dict(before["spec"])
-    new_spec["version"] = target_version
-    ts = cp.iso(now)
-    job_id = cp.new_id("job")
-    plane.conn.execute("BEGIN IMMEDIATE")
-    try:
-        plane.conn.execute(
-            "UPDATE resources SET spec_json=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
-            (json.dumps(new_spec, sort_keys=True), ts, cluster_id),
-        )
-        plane.conn.execute(
-            """INSERT INTO durable_jobs
-               (id, resource_id, operation, step_index, steps_json, status,
-                lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                last_error, created_at, updated_at)
-               VALUES (?, ?, 'k8s_upgrade', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-            (job_id, cluster_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
-        )
-        after = plane._row_to_resource(plane.conn.execute("SELECT * FROM resources WHERE id=?", (cluster_id,)).fetchone())
-        plane._record_audit(
-            actor, role, "resource.update", before["org_id"], before["project_id"],
-            cluster_id, before, after, "allowed", f"rolling k8s upgrade {cur_ver} -> {target_version}", now,
-        )
-        plane.conn.execute("COMMIT")
-        return after, {"id": job_id, "status": "queued", "from": cur_ver, "to": target_version}
-    except Exception:
-        plane.conn.execute("ROLLBACK")
-        raise
+        raise cp.ControlPlaneError(f"Kubernetes version skew violation: cannot skip minor versions ({cur_ver} -> {target_version}; upgrade one minor at a time)")
+    after, job_id = _commit_k8s_spec_job(
+        plane, cluster_id, before, {**before["spec"], "version": target_version},
+        "k8s_upgrade", f"rolling k8s upgrade {cur_ver} -> {target_version}", actor, role, now,
+    )
+    return after, {"id": job_id, "status": "queued", "from": cur_ver, "to": target_version}
 
 
 _OIDC_GROUP_ROLE_BINDINGS = (
